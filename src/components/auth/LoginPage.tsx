@@ -9,10 +9,18 @@ const ONBOARDING_WHATSAPP_URL = `https://wa.me/254725510204?text=${encodeURIComp
 )}`;
 
 export function LoginPage() {
-  const { signIn, signInWithPin, requestPlatformOwnerOtp, requestPlatformOwnerPasswordReset, verifyPlatformOwnerOtp, loading } = useAuth();
+  const {
+    signIn,
+    signInWithPin,
+    loginOtpRequired,
+    loginOtpEmail,
+    requestLoginOtp,
+    verifyLoginOtp,
+    cancelPendingLogin,
+    requestPlatformOwnerPasswordReset,
+    loading,
+  } = useAuth();
   const [mode, setMode] = useState<LoginMode>('cashier');
-  const [ownerOtpMode, setOwnerOtpMode] = useState(false);
-  const [otpSent, setOtpSent] = useState(false);
   const [otpSending, setOtpSending] = useState(false);
   const [passwordResetSending, setPasswordResetSending] = useState(false);
   const [passwordResetRequested, setPasswordResetRequested] = useState(false);
@@ -23,11 +31,10 @@ export function LoginPage() {
   const [password, setPassword] = useState('');
   const [emailOtp, setEmailOtp] = useState('');
 
-  const requestOtp = async () => {
+  const resendOtp = async () => {
     setOtpSending(true);
     try {
-      await requestPlatformOwnerOtp(email);
-      setOtpSent(true);
+      await requestLoginOtp();
     } catch {
       // AuthContext shows a user-friendly error message.
     } finally {
@@ -49,15 +56,22 @@ export function LoginPage() {
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
+    setOtpSending(true);
     try {
       if (mode === 'cashier') await signInWithPin(phone, pin);
-      else if (ownerOtpMode) {
-        if (!otpSent) await requestOtp();
-        else await verifyPlatformOwnerOtp(email, emailOtp);
-      } else await signIn(email.trim(), password);
+      else if (loginOtpRequired) await verifyLoginOtp(emailOtp);
+      else await signIn(email.trim(), password);
     } catch {
       // AuthContext shows a user-friendly error message.
+    } finally {
+      setOtpSending(false);
     }
+  };
+
+  const useDifferentAccount = async () => {
+    await cancelPendingLogin();
+    setEmailOtp('');
+    setPassword('');
   };
 
   return (
@@ -73,24 +87,13 @@ export function LoginPage() {
 
         <div className="card p-8 shadow-lg border-0">
           <div className="mb-6 grid grid-cols-2 gap-2 rounded-xl bg-gray-100 p-1">
-            <button type="button" onClick={() => setMode('cashier')} aria-pressed={mode === 'cashier'} className={`rounded-lg px-3 py-2 text-sm font-semibold ${mode === 'cashier' ? 'bg-white text-amber-900 shadow-sm' : 'text-gray-600'}`}>
+            <button type="button" onClick={() => { if (loginOtpRequired) void useDifferentAccount(); setMode('cashier'); }} aria-pressed={mode === 'cashier'} className={`rounded-lg px-3 py-2 text-sm font-semibold ${mode === 'cashier' ? 'bg-white text-amber-900 shadow-sm' : 'text-gray-600'}`}>
               Cashier PIN
             </button>
             <button type="button" onClick={() => setMode('admin')} aria-pressed={mode === 'admin'} className={`rounded-lg px-3 py-2 text-sm font-semibold ${mode === 'admin' ? 'bg-white text-amber-900 shadow-sm' : 'text-gray-600'}`}>
               Admin / manager
             </button>
           </div>
-
-          {mode === 'admin' && (
-            <div className="mb-5 grid grid-cols-2 gap-2 rounded-xl bg-gray-100 p-1">
-              <button type="button" onClick={() => { setOwnerOtpMode(false); setOtpSent(false); setEmailOtp(''); }} aria-pressed={!ownerOtpMode} className={`rounded-lg px-3 py-2 text-sm font-semibold ${!ownerOtpMode ? 'bg-white text-amber-900 shadow-sm' : 'text-gray-600'}`}>
-                Email &amp; password
-              </button>
-              <button type="button" onClick={() => { setOwnerOtpMode(true); setOtpSent(false); setEmailOtp(''); }} aria-pressed={ownerOtpMode} className={`rounded-lg px-3 py-2 text-sm font-semibold ${ownerOtpMode ? 'bg-white text-amber-900 shadow-sm' : 'text-gray-600'}`}>
-                Platform owner code
-              </button>
-            </div>
-          )}
 
           <form onSubmit={handleSubmit} className="space-y-5">
             {mode === 'cashier' ? (
@@ -117,21 +120,19 @@ export function LoginPage() {
                   <label htmlFor="admin-email" className="mb-2 block text-sm font-semibold text-gray-700">Account email</label>
                   <div className="relative">
                     <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
-                    <input id="admin-email" type="email" autoComplete="username" required value={email} onChange={event => { setEmail(event.target.value); setPasswordResetRequested(false); }} className="input h-11 pl-10" placeholder="Enter your email" />
+                    <input id="admin-email" type="email" autoComplete="username" required readOnly={loginOtpRequired} value={email} onChange={event => { setEmail(event.target.value); setPasswordResetRequested(false); }} className={`input h-11 pl-10 ${loginOtpRequired ? 'bg-gray-100' : ''}`} placeholder="Enter your email" />
                   </div>
                 </div>
-                {ownerOtpMode ? (
+                {loginOtpRequired ? (
                   <>
-                    {otpSent && <p role="status" className="rounded-xl bg-emerald-50 px-3 py-2.5 text-sm text-emerald-800">If this is an active platform owner account, a sign-in code will arrive shortly.</p>}
-                    {otpSent ? (
-                      <div>
-                        <label htmlFor="owner-email-otp" className="mb-2 block text-sm font-semibold text-gray-700">Email sign-in code</label>
-                        <div className="relative">
-                          <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
-                          <input id="owner-email-otp" type="text" inputMode="numeric" autoComplete="one-time-code" required value={emailOtp} onChange={event => setEmailOtp(event.target.value.replace(/\s/g, '').slice(0, 12))} className="input h-11 pl-10 text-center tracking-[0.35em]" placeholder="Enter code" />
-                        </div>
+                    <p role="status" className="rounded-xl bg-emerald-50 px-3 py-2.5 text-sm text-emerald-800">A one-time code was sent to {loginOtpEmail}. Enter it to finish signing in.</p>
+                    <div>
+                      <label htmlFor="admin-email-otp" className="mb-2 block text-sm font-semibold text-gray-700">Email verification code</label>
+                      <div className="relative">
+                        <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
+                        <input id="admin-email-otp" type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required value={emailOtp} onChange={event => setEmailOtp(event.target.value.replace(/\D/g, '').slice(0, 6))} className="input h-11 pl-10 text-center tracking-[0.5em]" placeholder="Six-digit code" />
                       </div>
-                    ) : <p className="text-xs leading-5 text-gray-500">We’ll email a one-time code to active platform owner accounts.</p>}
+                    </div>
                   </>
                 ) : (
                   <div>
@@ -148,12 +149,12 @@ export function LoginPage() {
               </>
             )}
 
-            <button type="submit" disabled={loading || otpSending || (mode === 'cashier' && pin.length !== 6)} className="btn btn-primary h-11 w-full font-semibold shadow-md disabled:cursor-not-allowed disabled:opacity-50">
-              {loading || otpSending ? (otpSent ? 'Verifying…' : 'Sending code…') : mode === 'cashier' ? 'Sign in with PIN' : ownerOtpMode ? otpSent ? 'Verify code and sign in' : 'Email me a sign-in code' : 'Sign in'}
+            <button type="submit" disabled={loading || otpSending || (mode === 'cashier' && pin.length !== 6) || (mode === 'admin' && loginOtpRequired && emailOtp.length !== 6)} className="btn btn-primary h-11 w-full font-semibold shadow-md disabled:cursor-not-allowed disabled:opacity-50">
+              {loading || otpSending ? 'Please wait…' : mode === 'cashier' ? 'Sign in with PIN' : loginOtpRequired ? 'Verify code and sign in' : 'Continue with password'}
             </button>
           </form>
 
-          {mode === 'admin' && !ownerOtpMode && (
+          {mode === 'admin' && !loginOtpRequired && (
             <div className="mt-3 text-right">
               <button type="button" onClick={() => void requestPasswordReset()} disabled={passwordResetSending || !email.trim()} className="text-sm font-semibold text-amber-800 hover:text-amber-900 disabled:cursor-not-allowed disabled:opacity-50">
                 {passwordResetSending ? 'Sending reset email…' : 'Forgot password?'}
@@ -162,10 +163,10 @@ export function LoginPage() {
             </div>
           )}
 
-          {mode === 'admin' && ownerOtpMode && otpSent && (
+          {mode === 'admin' && loginOtpRequired && (
             <div className="mt-3 flex justify-between text-sm">
-              <button type="button" onClick={() => { setOtpSent(false); setEmailOtp(''); }} className="font-semibold text-gray-600 hover:text-gray-900">Change email</button>
-              <button type="button" onClick={() => void requestOtp()} disabled={otpSending} className="font-semibold text-amber-800 hover:text-amber-900 disabled:opacity-50">Resend code</button>
+              <button type="button" onClick={() => void useDifferentAccount()} className="font-semibold text-gray-600 hover:text-gray-900">Use a different account</button>
+              <button type="button" onClick={() => void resendOtp()} disabled={otpSending} className="font-semibold text-amber-800 hover:text-amber-900 disabled:opacity-50">Resend code</button>
             </div>
           )}
 

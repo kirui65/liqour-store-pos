@@ -250,13 +250,22 @@ function PasswordSetupScreen({ onComplete }: { onComplete: () => void }) {
 }
 
 function SessionLockScreen({ onUnlock }: { onUnlock: () => void }) {
-  const { user, profile, signIn, signInWithPin, requestPlatformOwnerOtp, verifyPlatformOwnerOtp, signOut } = useAuth();
+  const {
+    user,
+    profile,
+    signIn,
+    signInWithPin,
+    loginOtpRequired,
+    loginOtpEmail,
+    requestLoginOtp,
+    verifyLoginOtp,
+    signOut,
+  } = useAuth();
   const [email, setEmail] = useState(user?.email || '');
   const [phone, setPhone] = useState(profile?.phone || user?.phone || '');
   const [password, setPassword] = useState('');
   const [pin, setPin] = useState('');
   const [emailOtp, setEmailOtp] = useState('');
-  const [otpSent, setOtpSent] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const isCashier = profile?.role === 'cashier';
@@ -271,20 +280,23 @@ function SessionLockScreen({ onUnlock }: { onUnlock: () => void }) {
     setError('');
     try {
       if (isCashier) await signInWithPin(phone, pin);
-      else if (profile?.isPlatformOwner && !otpSent) {
-        await requestPlatformOwnerOtp(email);
-        setOtpSent(true);
+      else if (loginOtpRequired) {
+        await verifyLoginOtp(emailOtp);
+        setEmailOtp('');
+        setPassword('');
+        onUnlock();
         return;
-      } else if (profile?.isPlatformOwner) await verifyPlatformOwnerOtp(email, emailOtp);
-      else await signIn(email.trim(), password);
-      setPassword('');
+      } else {
+        await signIn(email.trim(), password);
+        setPassword('');
+        return;
+      }
       setPin('');
       onUnlock();
     } catch {
       setError(isCashier
         ? 'Sign-in failed. Check the cashier phone number and PIN, then try again.'
-        : profile?.isPlatformOwner
-          ? otpSent ? 'That code could not unlock the account. Check it and try again.' : 'Could not send a sign-in code. Try again shortly.'
+        : loginOtpRequired ? 'That code could not unlock the account. Check it and try again.'
           : 'Sign-in failed. Check your account email and password, then try again.');
     } finally {
       setBusy(false);
@@ -322,30 +334,29 @@ function SessionLockScreen({ onUnlock }: { onUnlock: () => void }) {
             <label htmlFor="lock-pin" className="mb-1.5 block text-sm font-medium text-gray-700">Six-digit cashier PIN</label>
             <input id="lock-pin" type="password" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required value={pin} onChange={event => setPin(event.target.value.replace(/\D/g, '').slice(0, 6))} className="input w-full text-center text-xl tracking-[0.5em]" />
           </>
-        ) : profile?.isPlatformOwner ? (
-          <>
-            <label htmlFor="lock-owner-email" className="mb-1.5 block text-sm font-medium text-gray-700">Platform owner email</label>
-            <input id="lock-owner-email" type="email" autoComplete="email" readOnly value={email} className="input mb-4 w-full bg-gray-100" />
-            {otpSent ? (
-              <>
-                <label htmlFor="lock-owner-otp" className="mb-1.5 block text-sm font-medium text-gray-700">Email sign-in code</label>
-                <input id="lock-owner-otp" type="text" inputMode="numeric" autoComplete="one-time-code" required value={emailOtp} onChange={event => setEmailOtp(event.target.value.replace(/\s/g, '').slice(0, 12))} className="input w-full text-center tracking-[0.35em]" />
-              </>
-            ) : <p className="text-sm text-gray-500">Send a one-time code to your email to unlock the account.</p>}
-          </>
         ) : (
           <>
-            <label htmlFor="lock-email" className="mb-1.5 block text-sm font-medium text-gray-700">Account email</label>
-            <input id="lock-email" type="email" autoComplete="username" required value={email} onChange={event => setEmail(event.target.value)} className="input mb-4 w-full" />
-            <label htmlFor="lock-password" className="mb-1.5 block text-sm font-medium text-gray-700">Account password</label>
-            <input id="lock-password" type="password" autoComplete="current-password" required minLength={6} value={password} onChange={event => setPassword(event.target.value)} className="input w-full" />
+          <label htmlFor="lock-owner-email" className="mb-1.5 block text-sm font-medium text-gray-700">Account email</label>
+            <input id="lock-owner-email" type="email" autoComplete="username" required readOnly={loginOtpRequired} value={email} onChange={event => setEmail(event.target.value)} className={`input mb-4 w-full ${loginOtpRequired ? 'bg-gray-100' : ''}`} />
+            {loginOtpRequired ? (
+              <>
+                <p role="status" className="mb-3 rounded-xl bg-emerald-50 px-3 py-2 text-sm text-emerald-800">We sent a sign-in code to {loginOtpEmail}.</p>
+                <label htmlFor="lock-owner-otp" className="mb-1.5 block text-sm font-medium text-gray-700">Email verification code</label>
+                <input id="lock-owner-otp" type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required value={emailOtp} onChange={event => setEmailOtp(event.target.value.replace(/\D/g, '').slice(0, 6))} className="input w-full text-center tracking-[0.5em]" />
+              </>
+            ) : (
+              <>
+                <label htmlFor="lock-password" className="mb-1.5 block text-sm font-medium text-gray-700">Account password</label>
+                <input id="lock-password" type="password" autoComplete="current-password" required minLength={6} value={password} onChange={event => setPassword(event.target.value)} className="input w-full" />
+              </>
+            )}
           </>
         )}
         {error && <p role="alert" className="mt-3 text-sm font-medium text-red-700">{error}</p>}
-        <button type="submit" disabled={busy} className="btn btn-primary mt-5 w-full disabled:opacity-60">
-          {busy ? 'Please wait…' : isCashier ? 'Unlock POS' : profile?.isPlatformOwner ? otpSent ? 'Verify code and unlock' : 'Email me an unlock code' : 'Unlock account'}
+        <button type="submit" disabled={busy || (!isCashier && loginOtpRequired && emailOtp.length !== 6)} className="btn btn-primary mt-5 w-full disabled:opacity-60">
+          {busy ? 'Please wait…' : isCashier ? 'Unlock POS' : loginOtpRequired ? 'Verify code and unlock' : 'Continue with password'}
         </button>
-        {profile?.isPlatformOwner && otpSent && <button type="button" onClick={() => { setBusy(true); void requestPlatformOwnerOtp(email).catch(() => undefined).finally(() => setBusy(false)); }} disabled={busy} className="mt-3 w-full rounded-xl px-4 py-2 text-sm font-semibold text-amber-800 hover:bg-amber-50 disabled:opacity-60">Resend code</button>}
+        {!isCashier && loginOtpRequired && <button type="button" onClick={() => { setBusy(true); void requestLoginOtp().catch(() => undefined).finally(() => setBusy(false)); }} disabled={busy} className="mt-3 w-full rounded-xl px-4 py-2 text-sm font-semibold text-amber-800 hover:bg-amber-50 disabled:opacity-60">Resend code</button>}
         <button type="button" onClick={() => void handleSwitchAccount()} disabled={busy} className="mt-3 w-full rounded-xl px-4 py-2 text-sm font-semibold text-gray-600 hover:bg-gray-100 disabled:opacity-60">
           Sign out and switch account
         </button>

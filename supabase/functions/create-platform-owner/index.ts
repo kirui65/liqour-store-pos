@@ -60,45 +60,6 @@ Deno.serve(async request => {
     auth: { autoRefreshToken: false, persistSession: false },
   })
 
-  if (body.action === 'send_login_otp') {
-    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
-    if (!/^\S+@\S+\.\S+$/.test(email)) return respond(400, { error: 'Enter a valid email address.' })
-
-    const genericResponse = respond(200, { sent: true, message: 'If this is the root platform owner account, a sign-in code will arrive shortly.' })
-    if (email !== rootOwnerEmail) return genericResponse
-    const { data: targetOwner, error: ownerError } = await admin
-      .from('users')
-      .select('email, name, active, is_platform_owner')
-      .eq('email', rootOwnerEmail)
-      .maybeSingle()
-    if (ownerError) return respond(500, { error: 'Could not check the platform owner account.' })
-    if (!targetOwner?.active || targetOwner.is_platform_owner !== true || !targetOwner.email) return genericResponse
-
-    const { data: allowed, error: rateLimitError } = await admin.rpc('consume_platform_owner_login_otp_limit', {
-      p_email: email,
-    })
-    if (rateLimitError) return respond(500, { error: 'Could not prepare the sign-in code.' })
-    if (!allowed) return genericResponse
-
-    const { data: linkData, error: linkError } = await admin.auth.admin.generateLink({
-      type: 'magiclink',
-      email: targetOwner.email,
-    })
-    const emailOtp = linkData?.properties?.email_otp
-    if (linkError || !emailOtp) return respond(500, { error: 'Could not create a sign-in code.' })
-
-    const escapedName = escapeHtml(targetOwner.name)
-    const sent = await sendResendEmail(
-      resendApiKey,
-      resendFromEmail,
-      targetOwner.email,
-      'Your Liquor Store POS sign-in code',
-      `<div style="font-family:Arial,sans-serif;color:#172033;line-height:1.6;max-width:560px;margin:0 auto;padding:28px 20px"><h1 style="font-size:22px">Your sign-in code</h1><p>Hello ${escapedName},</p><p>Use this one-time code to sign in to your platform owner account:</p><p style="margin:24px 0;padding:16px;text-align:center;background:#f8fafc;border-radius:12px;font-size:30px;font-weight:700;letter-spacing:0.25em;color:#572534">${escapeHtml(emailOtp)}</p><p>This code can only be used once. If you did not request it, you can ignore this email.</p></div>`,
-      `Hello ${targetOwner.name},\n\nYour Liquor Store POS platform owner sign-in code is: ${emailOtp}\n\nThis code can only be used once. If you did not request it, you can ignore this email.`,
-    )
-    return sent ? genericResponse : respond(502, { error: 'Could not send the sign-in code. Try again shortly.' })
-  }
-
   if (body.action === 'send_password_reset') {
     const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
     if (!/^\S+@\S+\.\S+$/.test(email)) return respond(400, { error: 'Enter a valid email address.' })

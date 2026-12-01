@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react'
 import Swal from 'sweetalert2'
 import { User as SupabaseUser, Session } from '@supabase/supabase-js'
-import { supabase } from '../lib/supabase'
+import { createPasswordAuthClient, supabase } from '../lib/supabase'
 import { User } from '../types'
 import { usersService } from '../lib/services'
 import { swalConfig } from '../lib/sweetAlert'
@@ -11,13 +11,22 @@ interface AuthContextType {
   profile: User | null
   session: Session | null
   loading: boolean
+  loginOtpRequired: boolean
+  loginOtpEmail: string
   signIn: (email: string, password: string) => Promise<void>
-  requestPlatformOwnerOtp: (email: string) => Promise<void>
+  requestLoginOtp: () => Promise<void>
+  verifyLoginOtp: (token: string) => Promise<void>
+  cancelPendingLogin: () => Promise<void>
   requestPlatformOwnerPasswordReset: (email: string) => Promise<void>
-  verifyPlatformOwnerOtp: (email: string, token: string) => Promise<void>
   signInWithPin: (phone: string, pin: string) => Promise<string>
   signOut: () => Promise<void>
   updateProfile: (updates: Partial<User>) => Promise<void>
+}
+
+type PendingLogin = {
+  authClient: ReturnType<typeof createPasswordAuthClient>
+  session: Session
+  challengeId: string
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
@@ -88,7 +97,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [profile, setProfile] = useState<User | null>(null)
   const [session, setSession] = useState<Session | null>(null)
   const [loading, setLoading] = useState(true)
+  const [loginOtpRequired, setLoginOtpRequired] = useState(false)
+  const [loginOtpEmail, setLoginOtpEmail] = useState('')
   const profileRequest = useRef(0)
+  const pendingLogin = useRef<PendingLogin | null>(null)
 
   useEffect(() => {
     const {
@@ -186,31 +198,55 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }
 
   async function signIn(email: string, password: string) {
-    setLoading(true)
+    await cancelPendingLogin()
+    const authClient = createPasswordAuthClient()
     try {
-      const { error } = await supabase.auth.signInWithPassword({
+      const { data, error } = await authClient.auth.signInWithPassword({
         email,
         password,
       })
       if (error) throw error
-      
-      // Profile activation is verified asynchronously by the auth listener.
+
+      if (!data.session || !data.user) throw new Error('Password sign-in did not return an active session.')
+      const pending: PendingLogin = { authClient, session: data.session, challengeId: '' }
+      pendingLogin.current = pending
+      const { data: otpData, error: otpError } = await authClient.functions.invoke('login-otp', {
+        body: { action: 'send' },
+      })
+      if (otpError) throw new Error(await getFunctionErrorMessage(otpError, 'Could not send a sign-in code.'))
+      if (otpData?.error) throw new Error(otpData.error)
+      if (typeof otpData?.challenge_id !== 'string' || typeof otpData?.masked_email !== 'string') {
+        throw new Error('The sign-in code service returned an invalid response.')
+      }
+
+      pending.challengeId = otpData.challenge_id
+      setLoginOtpEmail(otpData.masked_email)
+      setLoginOtpRequired(true)
     } catch (error) {
-      setLoading(false)
-      
-      // Show error toast with our styled config
-      swalConfig.error(`Sign In Failed: ${getAuthErrorMessage(getErrorMessage(error))}`);
+      await authClient.auth.signOut({ scope: 'local' }).catch(() => undefined)
+      pendingLogin.current = null
+      setLoginOtpRequired(false)
+      setLoginOtpEmail('')
+      const rawMessage = getErrorMessage(error)
+      const message = rawMessage === 'Unknown error'
+        ? 'Unable to sign in. Check your credentials and try again.'
+        : getAuthErrorMessage(rawMessage) === 'An unexpected error occurred. Please try again.'
+          ? rawMessage
+          : getAuthErrorMessage(rawMessage)
+      swalConfig.error(`Sign In Failed: ${message}`)
       throw error
     }
   }
 
-  async function requestPlatformOwnerOtp(email: string) {
-    const normalizedEmail = email.trim().toLowerCase()
-    const { data, error } = await supabase.functions.invoke('create-platform-owner', {
-      body: { action: 'send_login_otp', email: normalizedEmail },
+  async function requestLoginOtp() {
+    const pending = pendingLogin.current
+    if (!pending) throw new Error('Sign in with your password before requesting a code.')
+
+    const { data, error } = await pending.authClient.functions.invoke('login-otp', {
+      body: { action: 'send' },
     })
     if (error) {
-      const message = await getFunctionErrorMessage(error, 'Could not request a sign-in code.')
+      const message = await getFunctionErrorMessage(error, 'Could not resend the sign-in code.')
       swalConfig.error(message)
       throw error
     }
@@ -218,6 +254,56 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       swalConfig.error(data.error)
       throw new Error(data.error)
     }
+    if (typeof data?.challenge_id !== 'string' || typeof data?.masked_email !== 'string') {
+      throw new Error('The sign-in code service returned an invalid response.')
+    }
+    pending.challengeId = data.challenge_id
+    setLoginOtpEmail(data.masked_email)
+  }
+
+  async function verifyLoginOtp(token: string) {
+    const pending = pendingLogin.current
+    if (!pending?.challengeId) throw new Error('Sign in with your password before entering a code.')
+
+    const { data, error } = await pending.authClient.functions.invoke('login-otp', {
+      body: { action: 'verify', challenge_id: pending.challengeId, code: token.trim() },
+    })
+    if (error) {
+      const message = await getFunctionErrorMessage(error, 'Could not verify the sign-in code.')
+      swalConfig.error(message)
+      throw error
+    }
+    if (data?.error) {
+      swalConfig.error(data.error)
+      throw new Error(data.error)
+    }
+    if (data?.verified !== true) {
+      const errorMessage = 'That code is invalid or expired. Request a new code and try again.'
+      swalConfig.error(errorMessage)
+      throw new Error(errorMessage)
+    }
+
+    setLoading(true)
+    const { error: sessionError } = await supabase.auth.setSession({
+      access_token: pending.session.access_token,
+      refresh_token: pending.session.refresh_token,
+    })
+    if (sessionError) {
+      setLoading(false)
+      swalConfig.error('Your password session expired. Sign in again to request a new code.')
+      throw sessionError
+    }
+    pendingLogin.current = null
+    setLoginOtpRequired(false)
+    setLoginOtpEmail('')
+  }
+
+  async function cancelPendingLogin() {
+    const pending = pendingLogin.current
+    pendingLogin.current = null
+    setLoginOtpRequired(false)
+    setLoginOtpEmail('')
+    if (pending) await pending.authClient.auth.signOut({ scope: 'local' }).catch(() => undefined)
   }
 
   async function requestPlatformOwnerPasswordReset(email: string) {
@@ -233,36 +319,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (data?.error) {
       swalConfig.error(data.error)
       throw new Error(data.error)
-    }
-  }
-
-  async function verifyPlatformOwnerOtp(email: string, token: string) {
-    setLoading(true)
-    const normalizedEmail = email.trim().toLowerCase()
-    try {
-      const { data, error } = await supabase.auth.verifyOtp({
-        email: normalizedEmail,
-        token: token.trim(),
-        type: 'magiclink',
-      })
-      if (error) throw error
-      if (!data.user) throw new Error('The sign-in code did not return an account.')
-
-      const { data: owner, error: ownerError } = await supabase
-        .from('users')
-        .select('active, is_platform_owner')
-        .eq('id', data.user.id)
-        .maybeSingle()
-      if (ownerError) throw ownerError
-      if (!owner?.active || owner.is_platform_owner !== true) {
-        await supabase.auth.signOut({ scope: 'local' })
-        throw new Error('This code is not valid for an active platform owner account.')
-      }
-    } catch (error) {
-      setLoading(false)
-      const message = getAuthErrorMessage(getErrorMessage(error))
-      swalConfig.error(message === 'An unexpected error occurred. Please try again.' ? getErrorMessage(error) : message)
-      throw error
     }
   }
 
@@ -297,6 +353,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setLoading(true)
     profileRequest.current += 1
     try {
+      await cancelPendingLogin()
       const { error } = await supabase.auth.signOut({ scope: 'local' })
       if (error) throw error
       setUser(null)
@@ -343,10 +400,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     profile,
     session,
     loading,
+    loginOtpRequired,
+    loginOtpEmail,
     signIn,
-    requestPlatformOwnerOtp,
+    requestLoginOtp,
+    verifyLoginOtp,
+    cancelPendingLogin,
     requestPlatformOwnerPasswordReset,
-    verifyPlatformOwnerOtp,
     signInWithPin,
     signOut,
     updateProfile,
