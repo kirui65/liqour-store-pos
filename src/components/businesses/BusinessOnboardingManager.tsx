@@ -1,5 +1,5 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
-import { AlertCircle, Building2, KeyRound, LogOut, Mail, Plus, ShieldCheck, Store, UserRound, Users, X } from 'lucide-react';
+import { AlertCircle, Building2, KeyRound, LogOut, Mail, Plus, Power, ShieldCheck, Store, UserRound, UserRoundPlus, Users, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useApp } from '../../context/SupabaseAppContext';
 import type { User } from '../../types';
