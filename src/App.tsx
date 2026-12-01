@@ -1,90 +1,169 @@
-import { useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
+import type { FormEvent } from 'react';
+import { Lock, Wine } from 'lucide-react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { AppProvider, useApp } from './context/SupabaseAppContext';
 import { LoginPage } from './components/auth/LoginPage';
 import { Header } from './components/layout/Header';
-import { POSTerminal } from './components/pos/POSTerminal';
-import { TransactionsManager } from './components/transactions/TransactionsManager';
-import { InventoryManager } from './components/inventory/InventoryManager';
-import { CustomerManager } from './components/customers/CustomerManager';
-import { ReportsManager } from './components/reports/ReportsManager';
-import { Settings } from './components/settings/Settings';
-import { DiscountManager } from './components/discounts/DiscountManager';
-import { UserManager } from './components/users/UserManager';
+const POSTerminal = lazy(() => import('./components/pos/POSTerminal').then(module => ({ default: module.POSTerminal })));
+const TransactionsManager = lazy(() => import('./components/transactions/TransactionsManager').then(module => ({ default: module.TransactionsManager })));
+const InventoryManager = lazy(() => import('./components/inventory/InventoryManager').then(module => ({ default: module.InventoryManager })));
+const CustomerManager = lazy(() => import('./components/customers/CustomerManager').then(module => ({ default: module.CustomerManager })));
+const ReportsManager = lazy(() => import('./components/reports/ReportsManager').then(module => ({ default: module.ReportsManager })));
+const ProfitLossManager = lazy(() => import('./components/reports/ProfitLossManager').then(module => ({ default: module.ProfitLossManager })));
+const StockIncidentManager = lazy(() => import('./components/inventory/StockIncidentManager').then(module => ({ default: module.StockIncidentManager })));
+const BusinessDocumentsManager = lazy(() => import('./components/transactions/BusinessDocumentsManager').then(module => ({ default: module.BusinessDocumentsManager })));
+const Settings = lazy(() => import('./components/settings/Settings').then(module => ({ default: module.Settings })));
+const DiscountManager = lazy(() => import('./components/discounts/DiscountManager').then(module => ({ default: module.DiscountManager })));
+const UserManager = lazy(() => import('./components/users/UserManager').then(module => ({ default: module.UserManager })));
+const CashierShiftManager = lazy(() => import('./components/shifts/CashierShiftManager').then(module => ({ default: module.CashierShiftManager })));
+const PurchasingManager = lazy(() => import('./components/purchasing/PurchasingManager').then(module => ({ default: module.PurchasingManager })));
+const SpotcheckManager = lazy(() => import('./components/spotchecks/SpotcheckManager').then(module => ({ default: module.SpotcheckManager })));
+const SalesHistoryManager = lazy(() => import('./components/transactions/SalesHistoryManager').then(module => ({ default: module.SalesHistoryManager })));
+const BusinessOnboardingManager = lazy(() => import('./components/businesses/BusinessOnboardingManager').then(module => ({ default: module.BusinessOnboardingManager })));
+
+const SESSION_LOCK_STORAGE_KEY = 'liquor-pos:session-locked-user';
+
+function canAccessView(role: string | undefined, view: string, isPlatformOwner = false) {
+  if (isPlatformOwner) return view === 'businesses';
+  if (view === 'businesses') return false;
+  if (view === 'pos' || view === 'shifts' || view === 'spotchecks' || view === 'settings') return true;
+  if (view === 'history') return role === 'admin' || role === 'cashier';
+  if (view === 'users') return role === 'admin' || role === 'manager';
+  if (view === 'stock-incidents') return role === 'admin' || role === 'manager' || role === 'cashier';
+  if (view === 'profit-loss' || view === 'documents') return role === 'admin' || role === 'manager';
+  if (['purchasing', 'transactions', 'inventory', 'customers', 'reports', 'discounts'].includes(view)) {
+    return role === 'admin' || role === 'manager';
+  }
+  return false;
+}
 
 function AppContent() {
-  const { user, loading } = useAuth();
+  const { user, profile, loading } = useAuth();
   const { state } = useApp();
   const [currentView, setCurrentView] = useState('pos');
+  const userId = user?.id;
+  const [lockedUserId, setLockedUserId] = useState<string | null>(() => sessionStorage.getItem(SESSION_LOCK_STORAGE_KEY));
+  const sessionLocked = Boolean(userId && lockedUserId === userId);
+  const userRole = state.currentUser?.role;
+  const unlockSession = () => {
+    sessionStorage.removeItem(SESSION_LOCK_STORAGE_KEY);
+    setLockedUserId(null);
+  };
 
-  // Show loading spinner while auth is loading
-  if (loading) {
+  const activeView = canAccessView(userRole, currentView, profile?.isPlatformOwner) ? currentView : 'pos';
+  const identityTransitioning = loading || state.loading || Boolean(user && (
+    profile?.id !== user.id || state.currentUser?.id !== user.id
+  ));
+
+  useEffect(() => {
+    if (!canAccessView(userRole, currentView, profile?.isPlatformOwner)) setCurrentView('pos');
+  }, [currentView, userRole, profile?.isPlatformOwner]);
+
+  useEffect(() => {
+    if (loading) return;
+    if (!userId || (lockedUserId && lockedUserId !== userId)) {
+      sessionStorage.removeItem(SESSION_LOCK_STORAGE_KEY);
+      setLockedUserId(null);
+    }
+  }, [userId, loading, lockedUserId]);
+
+  useEffect(() => {
+    if (!userId || loading || sessionLocked) return;
+    let timeoutId: number;
+    const resetIdleTimer = () => {
+      window.clearTimeout(timeoutId);
+      timeoutId = window.setTimeout(() => {
+        sessionStorage.setItem(SESSION_LOCK_STORAGE_KEY, userId);
+        setLockedUserId(userId);
+      }, 2 * 60 * 1000);
+    };
+
+    resetIdleTimer();
+    window.addEventListener('pointerdown', resetIdleTimer);
+    window.addEventListener('keydown', resetIdleTimer);
+    window.addEventListener('touchstart', resetIdleTimer);
+    return () => {
+      window.clearTimeout(timeoutId);
+      window.removeEventListener('pointerdown', resetIdleTimer);
+      window.removeEventListener('keydown', resetIdleTimer);
+      window.removeEventListener('touchstart', resetIdleTimer);
+    };
+  }, [userId, loading, sessionLocked]);
+
+  // The first login has no authenticated UI to preserve behind a transition overlay.
+  if (!user && loading) {
     return (
       <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div>
+        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-amber-600"></div>
       </div>
     );
   }
 
   // Show login page if no user is authenticated
-  if (!user || !state.currentUser) {
+  if (!user) {
     return <LoginPage />;
   }
 
+  if (sessionLocked && profile?.isPlatformOwner) {
+    return <SessionLockScreen onUnlock={unlockSession} />;
+  }
+
+  if (profile?.isPlatformOwner) {
+    return (
+      <main className="min-h-screen bg-gray-50">
+        <Suspense fallback={<div className="flex min-h-screen items-center justify-center"><div className="h-12 w-12 animate-spin rounded-full border-b-2 border-amber-600" /></div>}>
+          <BusinessOnboardingManager />
+        </Suspense>
+      </main>
+    );
+  }
+
+  if (!state.currentUser && identityTransitioning) {
+    return (
+      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
+        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-amber-600"></div>
+      </div>
+    );
+  }
+  if (!state.currentUser) return <LoginPage />;
+
+  if (sessionLocked) {
+    return <SessionLockScreen onUnlock={unlockSession} />;
+  }
+
   const renderCurrentView = () => {
-    const userRole = state.currentUser?.role;
-    
-    // Restrict cashiers to POS only
-    if (userRole === 'cashier' && currentView !== 'pos') {
-      setCurrentView('pos');
-      return <POSTerminal />;
-    }
-    
-    switch (currentView) {
+    switch (activeView) {
       case 'pos':
         return <POSTerminal />;
+      case 'shifts':
+        return <CashierShiftManager />;
+      case 'spotchecks':
+        return <SpotcheckManager onViewChange={setCurrentView} />;
+      case 'history':
+        return <SalesHistoryManager />;
+      case 'purchasing':
+        return <PurchasingManager />;
       case 'transactions':
-        // Only allow admin and manager to access transactions
-        if (userRole === 'admin' || userRole === 'manager') {
-          return <TransactionsManager />;
-        }
-        setCurrentView('pos');
-        return <POSTerminal />;
+        return <TransactionsManager />;
       case 'inventory':
-        // Only allow admin and manager to access inventory
-        if (userRole === 'admin' || userRole === 'manager') {
-          return <InventoryManager />;
-        }
-        setCurrentView('pos');
-        return <POSTerminal />;
+        return <InventoryManager />;
       case 'customers':
-        // Only allow admin and manager to access customers
-        if (userRole === 'admin' || userRole === 'manager') {
-          return <CustomerManager />;
-        }
-        setCurrentView('pos');
-        return <POSTerminal />;
+        return <CustomerManager />;
       case 'reports':
-        // Only allow admin and manager to access reports
-        if (userRole === 'admin' || userRole === 'manager') {
-          return <ReportsManager />;
-        }
-        setCurrentView('pos');
-        return <POSTerminal />;
+        return <ReportsManager />;
+      case 'profit-loss':
+        return <ProfitLossManager />;
+      case 'stock-incidents':
+        return <StockIncidentManager />;
+      case 'documents':
+        return <BusinessDocumentsManager />;
       case 'discounts':
-        // Only allow admin and manager to access discounts
-        if (userRole === 'admin' || userRole === 'manager') {
-          return <DiscountManager />;
-        }
-        setCurrentView('pos');
-        return <POSTerminal />;
+        return <DiscountManager />;
       case 'users':
-        // Only allow admin to access users
-        if (userRole === 'admin') {
-          return <UserManager />;
-        }
-        setCurrentView('pos');
-        return <POSTerminal />;
+        return <UserManager />;
+      case 'businesses':
+        return <BusinessOnboardingManager />;
       case 'settings':
         return <Settings />;
       default:
@@ -93,17 +172,101 @@ function AppContent() {
   };
 
   return (
-    <div className="min-h-screen bg-gray-50 flex flex-col">
-      <Header currentView={currentView} onViewChange={setCurrentView} />
-      <main className="flex-1 overflow-hidden">
-        {state.loading ? (
-          <div className="flex items-center justify-center h-full">
-            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div>
-          </div>
-        ) : (
-          renderCurrentView()
-        )}
+    <div className="flex h-screen min-h-0 flex-col overflow-hidden bg-gray-50">
+      <Header currentView={activeView} onViewChange={setCurrentView} />
+      <main className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <Suspense fallback={<div className="flex h-full items-center justify-center"><div className="h-12 w-12 animate-spin rounded-full border-b-2 border-amber-600" /></div>}>
+          {renderCurrentView()}
+        </Suspense>
       </main>
+      {identityTransitioning && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-white/75 backdrop-blur-sm" aria-live="polite" aria-label="Switching cashier">
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-amber-600"></div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SessionLockScreen({ onUnlock }: { onUnlock: () => void }) {
+  const { user, profile, signIn, signInWithPin, signOut } = useAuth();
+  const [email, setEmail] = useState(user?.email || '');
+  const [phone, setPhone] = useState(profile?.phone || user?.phone || '');
+  const [password, setPassword] = useState('');
+  const [pin, setPin] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const isCashier = profile?.role === 'cashier';
+
+  useEffect(() => {
+    if (profile?.phone) setPhone(profile.phone);
+  }, [profile?.phone]);
+
+  const handleUnlock = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      if (isCashier) await signInWithPin(phone, pin);
+      else await signIn(email.trim(), password);
+      setPassword('');
+      setPin('');
+      onUnlock();
+    } catch {
+      setError(isCashier ? 'Sign-in failed. Check the cashier phone number and PIN, then try again.' : 'Sign-in failed. Check your account email and password, then try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSwitchAccount = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      await signOut();
+      onUnlock();
+    } catch {
+      setError('Could not sign out. Please try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-gray-950/80 p-4 backdrop-blur-sm">
+      <form onSubmit={handleUnlock} className="w-full max-w-md rounded-3xl bg-white p-7 shadow-2xl">
+        <div className="mb-5 flex items-center gap-3">
+          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-100 text-amber-900"><Lock className="h-6 w-6" /></div>
+          <div>
+            <p className="text-xs font-bold uppercase tracking-[0.18em] text-amber-800">{isCashier ? 'Cashier session locked' : 'Account session locked'}</p>
+            <h1 className="text-xl font-bold text-gray-950">Sign in to continue</h1>
+          </div>
+        </div>
+        <p className="mb-5 text-sm text-gray-600">{profile?.isPlatformOwner ? 'Your account is locked. Sign in to continue.' : 'Your open orders are saved. Sign in to resume working.'}</p>
+        {isCashier ? (
+          <>
+            <label htmlFor="lock-cashier-phone" className="mb-1.5 block text-sm font-medium text-gray-700">Cashier phone number</label>
+            <input id="lock-cashier-phone" type="tel" autoComplete="tel" required value={phone} onChange={event => setPhone(event.target.value)} className="input mb-4 w-full" />
+            <label htmlFor="lock-pin" className="mb-1.5 block text-sm font-medium text-gray-700">Six-digit cashier PIN</label>
+            <input id="lock-pin" type="password" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required value={pin} onChange={event => setPin(event.target.value.replace(/\D/g, '').slice(0, 6))} className="input w-full text-center text-xl tracking-[0.5em]" />
+          </>
+        ) : (
+          <>
+            <label htmlFor="lock-email" className="mb-1.5 block text-sm font-medium text-gray-700">Account email</label>
+            <input id="lock-email" type="email" autoComplete="username" required value={email} onChange={event => setEmail(event.target.value)} className="input mb-4 w-full" />
+            <label htmlFor="lock-password" className="mb-1.5 block text-sm font-medium text-gray-700">Account password</label>
+            <input id="lock-password" type="password" autoComplete="current-password" required minLength={6} value={password} onChange={event => setPassword(event.target.value)} className="input w-full" />
+          </>
+        )}
+        {error && <p role="alert" className="mt-3 text-sm font-medium text-red-700">{error}</p>}
+        <button type="submit" disabled={busy} className="btn btn-primary mt-5 w-full disabled:opacity-60">
+          {busy ? 'Signing in…' : isCashier ? 'Unlock POS' : 'Unlock account'}
+        </button>
+        <button type="button" onClick={() => void handleSwitchAccount()} disabled={busy} className="mt-3 w-full rounded-xl px-4 py-2 text-sm font-semibold text-gray-600 hover:bg-gray-100 disabled:opacity-60">
+          Sign out and switch account
+        </button>
+        <div className="mt-5 flex items-center justify-center gap-2 text-xs text-gray-400"><Wine className="h-4 w-4" /> Liquor Store POS</div>
+      </form>
     </div>
   );
 }

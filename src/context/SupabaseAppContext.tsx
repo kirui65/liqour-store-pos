@@ -1,8 +1,9 @@
-import React, { createContext, useContext, useReducer, useEffect, useState } from 'react';
+import React, { createContext, useContext, useReducer, useEffect, useCallback, useRef } from 'react';
 import {
-  Product, Customer, Sale, User, Discount, CartItem, AppSettings, SalesTab, DiscountCondition, AppliedDiscount, CardDetails
+  Product, Customer, Sale, User, Discount, CartItem, AppSettings, SalesTab, DiscountCondition
 } from '../types';
 import { useAuth } from './AuthContext';
+import { supabase } from '../lib/supabase';
 import {
   productsService,
   customersService,
@@ -73,12 +74,12 @@ const initialState: AppState = {
   currentUser: null,
   selectedCustomer: null,
   settings: {
-    storeName: 'Nextera POS',
-    storeAddress: '123 Business Street, Colombo 03, Sri Lanka',
-    storePhone: '+94 11 234 5678',
-    storeEmail: 'info@nexterapos.lk',
+    storeName: 'Liquor Store',
+    storeAddress: '',
+    storePhone: '',
+    storeEmail: '',
     taxRate: 0,
-    currency: 'LKR',
+    currency: 'KES',
     interfaceMode: 'touch',
     autoBackup: true,
     receiptPrinter: true,
@@ -91,6 +92,17 @@ const initialState: AppState = {
   loading: false,
   error: null,
 };
+
+function syncActiveSalesTab(state: AppState, cart = state.cart, selectedCustomer = state.selectedCustomer): AppState {
+  return {
+    ...state,
+    cart,
+    selectedCustomer,
+    salesTabs: state.salesTabs.map(tab => tab.id === state.activeSalesTab
+      ? { ...tab, cart, selectedCustomer }
+      : tab)
+  };
+}
 
 function appReducer(state: AppState, action: AppAction): AppState {
   switch (action.type) {
@@ -127,27 +139,21 @@ function appReducer(state: AppState, action: AppAction): AppState {
         customers: state.customers.filter(c => c.id !== action.payload),
       };
     case 'SET_CART':
-      return { ...state, cart: action.payload };
+      return syncActiveSalesTab(state, action.payload);
     case 'ADD_TO_CART':
-      return { ...state, cart: [...state.cart, action.payload] };
+      return syncActiveSalesTab(state, [...state.cart, action.payload]);
     case 'UPDATE_CART_ITEM':
-      return {
-        ...state,
-        cart: state.cart.map((item, index) => 
-          index === action.payload.index ? action.payload.item : item
-        ),
-      };
+      return syncActiveSalesTab(state, state.cart.map((item, index) =>
+        index === action.payload.index ? action.payload.item : item
+      ));
     case 'REMOVE_FROM_CART':
-      return {
-        ...state,
-        cart: state.cart.filter((_, index) => index !== action.payload),
-      };
+      return syncActiveSalesTab(state, state.cart.filter((_, index) => index !== action.payload));
     case 'CLEAR_CART':
-      return { ...state, cart: [], selectedCustomer: null };
+      return syncActiveSalesTab(state, [], null);
     case 'SET_CURRENT_USER':
       return { ...state, currentUser: action.payload };
     case 'SET_SELECTED_CUSTOMER':
-      return { ...state, selectedCustomer: action.payload };
+      return syncActiveSalesTab(state, state.cart, action.payload);
     case 'SET_SALES':
       return { ...state, sales: action.payload };
     case 'ADD_SALE':
@@ -202,13 +208,19 @@ function appReducer(state: AppState, action: AppAction): AppState {
         ),
       };
     case 'REMOVE_SALES_TAB':
+      {
       const remainingTabs = state.salesTabs.filter(tab => tab.id !== action.payload);
+      const activeTab = remainingTabs.find(tab => tab.id === state.activeSalesTab) || remainingTabs[0];
       return {
         ...state,
         salesTabs: remainingTabs,
-        activeSalesTab: remainingTabs.length > 0 ? remainingTabs[0].id : '',
+        activeSalesTab: activeTab?.id || '',
+        cart: activeTab?.cart || [],
+        selectedCustomer: activeTab?.selectedCustomer || null,
       };
+      }
     case 'SET_ACTIVE_SALES_TAB':
+      {
       const activeTab = state.salesTabs.find(tab => tab.id === action.payload);
       return {
         ...state,
@@ -216,8 +228,18 @@ function appReducer(state: AppState, action: AppAction): AppState {
         cart: activeTab?.cart || [],
         selectedCustomer: activeTab?.selectedCustomer || null,
       };
+      }
     case 'SET_SALES_TABS':
-      return { ...state, salesTabs: action.payload };
+      {
+      const activeTab = action.payload.find(tab => tab.id === state.activeSalesTab) || action.payload[0];
+      return {
+        ...state,
+        salesTabs: action.payload,
+        activeSalesTab: activeTab?.id || '',
+        cart: activeTab?.cart || [],
+        selectedCustomer: activeTab?.selectedCustomer || null,
+      };
+      }
     default:
       return state;
   }
@@ -231,26 +253,10 @@ const AppContext = createContext<{
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [state, dispatch] = useReducer(appReducer, initialState);
   const { user, profile } = useAuth();
-  const [initialized, setInitialized] = useState(false);
-
-  // Load data from Supabase when user is authenticated
-  useEffect(() => {
-    if (user && profile && !initialized) {
-      loadData();
-      setInitialized(true);
-    } else if (!user) {
-      // Reset state when user logs out
-      dispatch({ type: 'SET_PRODUCTS', payload: [] });
-      dispatch({ type: 'SET_CUSTOMERS', payload: [] });
-      dispatch({ type: 'SET_SALES', payload: [] });
-      dispatch({ type: 'SET_USERS', payload: [] });
-      dispatch({ type: 'SET_DISCOUNTS', payload: [] });
-      dispatch({ type: 'SET_SALES_TABS', payload: [] });
-      dispatch({ type: 'CLEAR_CART' });
-      dispatch({ type: 'SET_CURRENT_USER', payload: null });
-      setInitialized(false);
-    }
-  }, [user, profile, initialized]);
+  const userId = user?.id;
+  const loadedUserId = useRef<string | null>(null);
+  const observedUserId = useRef<string | null>(null);
+  const loadGeneration = useRef(0);
 
   // Set current user from auth profile
   useEffect(() => {
@@ -259,7 +265,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [profile]);
 
-  async function loadData() {
+  const loadData = useCallback(async (userId: string) => {
+    const generation = ++loadGeneration.current;
     dispatch({ type: 'SET_LOADING', payload: true });
     try {
       // Load all data in parallel
@@ -278,8 +285,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         discountsService.getAll(),
         settingsService.get(),
         usersService.getAll(),
-        user ? salesTabsService.getByUserId(user.id) : Promise.resolve([])
+        salesTabsService.getAll()
       ]);
+
+      if (generation !== loadGeneration.current) return;
 
       dispatch({ type: 'SET_PRODUCTS', payload: products });
       dispatch({ type: 'SET_CUSTOMERS', payload: customers });
@@ -290,24 +299,79 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       dispatch({ type: 'SET_SALES_TABS', payload: salesTabs });
 
       // Create initial sales tab if none exist
-      if (salesTabs.length === 0 && user) {
+      if (salesTabs.length === 0) {
         const initialTab: Omit<SalesTab, 'id' | 'createdAt'> = {
-          name: 'Sale 1',
+          name: 'Table 1',
           cart: [],
           selectedCustomer: null,
         };
-        const newTab = await salesTabsService.create(user.id, initialTab);
+        const newTab = await salesTabsService.create(userId, initialTab);
         dispatch({ type: 'ADD_SALES_TAB', payload: newTab });
       }
 
       dispatch({ type: 'SET_ERROR', payload: null });
-    } catch (error: any) {
+    } catch (error) {
       console.error('Error loading data:', error);
-      dispatch({ type: 'SET_ERROR', payload: error.message });
+      dispatch({ type: 'SET_ERROR', payload: error instanceof Error ? error.message : 'Unable to load application data.' });
     } finally {
-      dispatch({ type: 'SET_LOADING', payload: false });
+      if (generation === loadGeneration.current) dispatch({ type: 'SET_LOADING', payload: false });
     }
-  }
+  }, [dispatch]);
+
+  // Clear account-scoped data as soon as the auth identity changes, before loading
+  // the next profile or any of its private sales and tabs.
+  useEffect(() => {
+    loadGeneration.current += 1;
+    if (observedUserId.current !== (userId ?? null)) {
+      observedUserId.current = userId ?? null;
+      loadedUserId.current = null;
+      dispatch({ type: 'SET_CURRENT_USER', payload: null });
+      dispatch({ type: 'SET_USERS', payload: [] });
+      dispatch({ type: 'SET_SALES', payload: [] });
+      dispatch({ type: 'SET_SALES_TABS', payload: [] });
+      dispatch({ type: 'CLEAR_CART' });
+    }
+
+    if (!userId) {
+      loadedUserId.current = null;
+      dispatch({ type: 'SET_PRODUCTS', payload: [] });
+      dispatch({ type: 'SET_CUSTOMERS', payload: [] });
+      dispatch({ type: 'SET_DISCOUNTS', payload: [] });
+      dispatch({ type: 'SET_CURRENT_USER', payload: null });
+      dispatch({ type: 'SET_LOADING', payload: false });
+    } else if (profile?.id === userId && profile.isPlatformOwner) {
+      loadedUserId.current = `platform:${userId}`;
+      dispatch({ type: 'SET_PRODUCTS', payload: [] });
+      dispatch({ type: 'SET_CUSTOMERS', payload: [] });
+      dispatch({ type: 'SET_SALES', payload: [] });
+      dispatch({ type: 'SET_USERS', payload: [] });
+      dispatch({ type: 'SET_DISCOUNTS', payload: [] });
+      dispatch({ type: 'SET_SALES_TABS', payload: [] });
+      dispatch({ type: 'CLEAR_CART' });
+      dispatch({ type: 'SET_LOADING', payload: false });
+    } else if (profile?.id === userId && profile.businessId && loadedUserId.current !== userId) {
+      loadedUserId.current = userId;
+      void loadData(userId);
+    }
+  }, [userId, profile?.id, profile?.businessId, profile?.isPlatformOwner, loadData, dispatch]);
+
+  // Persist table carts continuously so an order survives logout, tab closing, or handoff.
+  useEffect(() => {
+    if (!userId || !profile?.businessId || !state.activeSalesTab) return;
+    const activeTab = state.salesTabs.find(tab => tab.id === state.activeSalesTab);
+    if (!activeTab) return;
+
+    const timeout = window.setTimeout(() => {
+      void salesTabsService.update(activeTab.id, {
+        cart: state.cart,
+        selectedCustomer: state.selectedCustomer,
+      }).catch(error => {
+        console.error('Unable to save the open table bill:', error);
+      });
+    }, 400);
+
+    return () => window.clearTimeout(timeout);
+  }, [userId, profile?.businessId, state.activeSalesTab, state.salesTabs, state.cart, state.selectedCustomer]);
 
   return (
     <AppContext.Provider value={{ state, dispatch }}>
@@ -365,11 +429,14 @@ function checkCondition(
 ): boolean {
   switch (condition.type) {
     case 'min_amount':
-      return total >= condition.value;
+      {
+      const minimum = typeof condition.value === 'number' ? condition.value : Number(condition.value);
+      return Number.isFinite(minimum) && total >= minimum;
+      }
     
-    case 'specific_products':
+    case 'specific_products': {
       if (!Array.isArray(condition.value)) return false;
-      const requiredProducts = condition.value;
+      const requiredProducts = condition.value.filter((productId): productId is string => typeof productId === 'string');
       const minQuantity = condition.minQuantity || 1;
       
       for (const productId of requiredProducts) {
@@ -379,6 +446,7 @@ function checkCondition(
         }
       }
       return true;
+    }
     
     case 'payment_method':
       return paymentMethod === condition.value;
@@ -415,26 +483,20 @@ export function useInvoiceGeneration() {
   const { state, dispatch } = useApp();
   
   return async () => {
-    const { invoiceNumber, newCounter } = generateNextInvoiceNumber(state.settings);
-    
-    // Update settings in Supabase
-    try {
-      await settingsService.update({ invoiceCounter: newCounter });
-      dispatch({ type: 'INCREMENT_INVOICE_COUNTER', payload: newCounter });
-    } catch (error) {
-      console.error('Error updating invoice counter:', error);
-    }
-    
+    const { data: invoiceNumber, error } = await supabase.rpc('generate_invoice_number');
+    if (error) throw error;
+    if (!invoiceNumber) throw new Error('The invoice number could not be reserved.');
+    dispatch({ type: 'INCREMENT_INVOICE_COUNTER', payload: state.settings.invoiceCounter + 1 });
     return invoiceNumber;
   };
 }
 
 // Utility functions for invoice counter management
-export function resetInvoiceCounter(dispatch: any, newCounter: number = 0) {
+export function resetInvoiceCounter(dispatch: React.Dispatch<AppAction>, newCounter = 0) {
   dispatch({ type: 'INCREMENT_INVOICE_COUNTER', payload: newCounter });
 }
 
-export function setInvoicePrefix(dispatch: any, prefix: string) {
+export function setInvoicePrefix(dispatch: React.Dispatch<AppAction>, prefix: string) {
   dispatch({ type: 'SET_SETTINGS', payload: { invoicePrefix: prefix } });
 }
 

@@ -3,6 +3,12 @@
 @tailwind utilities;
 
 @layer base {
+  :root {
+    --brand-wine: #5c2534;
+    --brand-wine-dark: #411a25;
+    --brand-gold: #d29a42;
+  }
+
   * {
     box-sizing: border-box;
   }
@@ -17,6 +23,83 @@
     line-height: 1.6;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    background: #faf8f4;
+    color: #292524;
+  }
+
+  select:not([multiple]) {
+    -webkit-appearance: none;
+    appearance: none;
+    min-height: 2.75rem;
+    padding: 0.7rem 2.75rem 0.7rem 1rem;
+    border: 1px solid #e7e5e4;
+    border-radius: 0.875rem;
+    background-color: #fff;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24' fill='none' stroke='%2378716c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.9rem center;
+    background-size: 1rem;
+    color: #292524;
+    color-scheme: light;
+    font: inherit;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    box-shadow: 0 1px 2px rgb(41 37 36 / 5%);
+    transition: border-color 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
+    cursor: pointer;
+  }
+
+  select:not([multiple]):hover:not(:disabled) {
+    border-color: #d8bd8b;
+    background-color: #fffdfa;
+  }
+
+  select:not([multiple]):focus-visible {
+    border-color: var(--brand-gold);
+    outline: none;
+    box-shadow: 0 0 0 3px rgb(210 154 66 / 18%);
+  }
+
+  select:not([multiple]):disabled {
+    background-color: #f5f5f4;
+    color: #a8a29e;
+    cursor: not-allowed;
+    opacity: 0.8;
+  }
+
+  select:not([multiple]) option {
+    padding: 0.65rem 0.75rem;
+    background-color: #fff;
+    color: #292524;
+  }
+
+  select[multiple] {
+    width: 100%;
+    min-height: 6rem;
+    padding: 0.4rem;
+    border: 1px solid #e7e5e4;
+    border-radius: 0.875rem;
+    background-color: #fff;
+    color: #292524;
+    color-scheme: light;
+    box-shadow: 0 1px 2px rgb(41 37 36 / 5%);
+    transition: border-color 160ms ease, box-shadow 160ms ease;
+  }
+
+  select[multiple]:focus-visible {
+    border-color: var(--brand-gold);
+    outline: none;
+    box-shadow: 0 0 0 3px rgb(210 154 66 / 18%);
+  }
+
+  select[multiple] option {
+    padding: 0.5rem 0.65rem;
+    border-radius: 0.5rem;
+  }
+
+  select[multiple] option:checked {
+    background: var(--brand-wine);
+    color: #fff;
   }
 }
 
@@ -34,7 +117,12 @@
   }
   
   .btn-primary {
-    @apply bg-blue-600 text-white hover:bg-blue-700 focus:ring-blue-500 shadow-sm hover:shadow-md;
+    background-color: var(--brand-wine);
+    @apply text-white focus:ring-amber-500 shadow-sm hover:shadow-md;
+  }
+
+  .btn-primary:hover {
+    background-color: var(--brand-wine-dark);
   }
   
   .btn-secondary {
@@ -62,7 +150,7 @@
   }
   
   .input {
-    @apply w-full px-4 py-3 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all duration-200 bg-white;
+    @apply w-full px-4 py-3 border border-gray-200 rounded-xl focus:ring-2 focus:ring-amber-500 focus:border-transparent transition-all duration-200 bg-white;
   }
   
   .input-sm {
@@ -70,11 +158,11 @@
   }
   
   .select {
-    @apply w-full px-4 py-3 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all duration-200 bg-white;
+    @apply w-full;
   }
   
   .textarea {
-    @apply w-full px-4 py-3 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all duration-200 bg-white resize-none;
+    @apply w-full px-4 py-3 border border-gray-200 rounded-xl focus:ring-2 focus:ring-amber-500 focus:border-transparent transition-all duration-200 bg-white resize-none;
   }
   
   .stat-card {
@@ -106,6 +194,21 @@
   .modal-body {
     @apply p-6 overflow-y-auto flex-1;
     max-height: calc(100vh - 200px);
+  }
+
+  .thermal-paper {
+    width: 80mm;
+    max-width: 100%;
+    margin-inline: auto;
+    padding: 16px;
+    border: 1px solid #e5e7eb;
+    border-radius: 6px;
+    background: #fff;
+    color: #111827;
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 12px;
+    line-height: 1.35;
+    box-shadow: 0 1px 3px rgb(15 23 42 / 8%);
   }
   
   .modal-footer {
@@ -149,7 +252,7 @@
   }
   
   .badge-info {
-    @apply bg-blue-100 text-blue-800;
+    @apply bg-amber-100 text-amber-800;
   }
   
   .badge-purple {
@@ -165,7 +268,7 @@
   }
   
   .nav-item-active {
-    @apply bg-blue-50 text-blue-700 font-medium;
+    @apply bg-amber-50 text-amber-900 font-medium;
   }
 }
 

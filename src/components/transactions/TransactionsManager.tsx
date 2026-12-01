@@ -1,11 +1,13 @@
 import { useState, useMemo } from 'react';
-import { Search, Download, Eye, RefreshCw, CreditCard, Banknote, Smartphone, Receipt, FileText, X, ShoppingCart } from 'lucide-react';
+import { Search, Download, Eye, RefreshCw, CreditCard, Banknote, Landmark, Smartphone, Receipt, FileText, X, ShoppingCart } from 'lucide-react';
 import { useApp } from '../../context/SupabaseAppContext';
-import { format } from 'date-fns';
+import { differenceInCalendarDays, format, startOfDay } from 'date-fns';
 import { Sale } from '../../types';
 import { CheckoutModal } from '../pos/CheckoutModal';
 import { salesService } from '../../lib/services';
+import { formatPaymentMethod } from '../../lib/paymentMethods';
 import { swalConfig } from '../../lib/sweetAlert';
+import { exportTableAsPdf } from '../../lib/pdfExport';
 
 // Helper function to determine if a sale is a draft
 const isDraftSale = (sale: Sale) => {
@@ -23,11 +25,12 @@ export function TransactionsManager() {
   const [selectedTransaction, setSelectedTransaction] = useState<Sale | null>(null);
 
   const filteredTransactions = useMemo(() => {
+    const normalizedSearch = searchTerm.trim().toLowerCase();
     return state.sales.filter(sale => {
       const matchesSearch = 
-        (sale.receiptNumber ?? '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-        sale.customerName?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (sale.cashier ?? '').toLowerCase().includes(searchTerm.toLowerCase());
+        (sale.receiptNumber ?? '').toLowerCase().includes(normalizedSearch) ||
+        sale.customerName?.toLowerCase().includes(normalizedSearch) ||
+        (sale.cashier ?? '').toLowerCase().includes(normalizedSearch);
       
       // Handle draft status filter
       const saleStatus = isDraftSale(sale) ? 'draft' : sale.status;
@@ -36,19 +39,17 @@ export function TransactionsManager() {
       
       let matchesDate = true;
       if (dateFilter !== 'all') {
-        const saleDate = new Date(sale.timestamp);
-        const today = new Date();
-        const daysDiff = Math.floor((today.getTime() - saleDate.getTime()) / (1000 * 60 * 60 * 24));
+        const daysDiff = differenceInCalendarDays(startOfDay(new Date()), startOfDay(new Date(sale.timestamp)));
         
         switch (dateFilter) {
           case 'today':
             matchesDate = daysDiff === 0;
             break;
           case 'week':
-            matchesDate = daysDiff <= 7;
+            matchesDate = daysDiff >= 0 && daysDiff < 7;
             break;
           case 'month':
-            matchesDate = daysDiff <= 30;
+            matchesDate = daysDiff >= 0 && daysDiff < 30;
             break;
         }
       }
@@ -57,13 +58,16 @@ export function TransactionsManager() {
     }).sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
   }, [state.sales, searchTerm, statusFilter, paymentFilter, dateFilter]);
 
-  const totalRevenue = filteredTransactions.reduce((sum, sale) => sum + sale.total, 0);
-  const totalTransactions = filteredTransactions.length;
+  const revenueTransactions = filteredTransactions.filter(sale => !isDraftSale(sale) && (sale.status === 'completed' || sale.status === 'credit'));
+  const totalRevenue = revenueTransactions.reduce((sum, sale) => sum + sale.total, 0);
+  const totalTransactions = revenueTransactions.length;
   const averageTransaction = totalTransactions > 0 ? totalRevenue / totalTransactions : 0;
 
   const getPaymentIcon = (method: string) => {
     switch (method) {
       case 'cash': return <Banknote className="h-4 w-4" />;
+      case 'mpesa': return <Smartphone className="h-4 w-4" />;
+      case 'bank': return <Landmark className="h-4 w-4" />;
       case 'card': return <CreditCard className="h-4 w-4" />;
       case 'digital': return <Smartphone className="h-4 w-4" />;
       case 'credit': return <Receipt className="h-4 w-4" />;
@@ -76,62 +80,67 @@ export function TransactionsManager() {
       case 'completed': return 'bg-green-100 text-green-800';
       case 'pending': return 'bg-yellow-100 text-yellow-800';
       case 'refunded': return 'bg-red-100 text-red-800';
-      case 'credit': return 'bg-blue-100 text-blue-800';
+      case 'credit': return 'bg-amber-100 text-amber-800';
       case 'draft': return 'bg-purple-100 text-purple-800';
       default: return 'bg-gray-100 text-gray-800';
     }
   };
 
   const exportTransactions = () => {
-    const csvContent = [
-      ['Receipt #', 'Date', 'Customer', 'Items', 'Total', 'Payment', 'Status', 'Cashier'].join(','),
-      ...filteredTransactions.map(sale => [
+    const dateLabel = dateFilter === 'all' ? 'all-dates' : dateFilter;
+    exportTableAsPdf({
+      title: 'Transactions report',
+      fileName: `transactions-${dateLabel}-${format(new Date(), 'yyyy-MM-dd')}.pdf`,
+      subtitle: `Status: ${statusFilter} · Payment: ${paymentFilter} · Date: ${dateFilter} · ${state.settings.currency}`,
+      columns: [
+        { header: 'Receipt #' }, { header: 'Date' }, { header: 'Customer' },
+        { header: 'Items', align: 'right' }, { header: 'Total', align: 'right' },
+        { header: 'Payment' }, { header: 'Status' }, { header: 'Cashier' },
+      ],
+      rows: filteredTransactions.map(sale => [
         sale.receiptNumber ?? '',
         format(new Date(sale.timestamp), 'yyyy-MM-dd HH:mm'),
         sale.customerName || 'Walk-in',
         sale.items.length,
-        sale.total.toFixed(2),
-        sale.paymentMethod,
-        sale.status,
-        sale.cashier ?? ''
-      ].join(','))
-    ].join('\n');
-
-    const blob = new Blob([csvContent], { type: 'text/csv' });
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `transactions-${format(new Date(), 'yyyy-MM-dd')}.csv`;
-    a.click();
-    window.URL.revokeObjectURL(url);
+        `${state.settings.currency} ${sale.total.toFixed(2)}`,
+        formatPaymentMethod(sale.paymentMethod),
+        isDraftSale(sale) ? 'draft' : sale.status,
+        sale.cashier ?? '',
+      ]),
+      summary: [
+        { label: 'Completed sales', value: `${state.settings.currency} ${totalRevenue.toFixed(2)}` },
+        { label: 'Sales counted', value: String(totalTransactions) },
+        { label: 'Average transaction', value: `${state.settings.currency} ${averageTransaction.toFixed(2)}` },
+      ],
+    });
   };
 
   return (
-    <div className="p-4 md:p-6 space-y-6">
+    <div className="min-h-full space-y-6 p-4 md:p-6">
       {/* Header */}
       <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center space-y-4 lg:space-y-0">
         <div>
           <h1 className="text-2xl md:text-3xl font-bold text-gray-900">Transactions</h1>
-          <p className="text-gray-600 mt-1">View and manage all sales transactions</p>
+          <p className="text-gray-600 mt-1">Review transactions, payment details, and receipts.</p>
         </div>
         
         <div className="flex items-center space-x-3">
           <button
             onClick={exportTransactions}
-            className="flex items-center space-x-2 px-4 py-2 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-xl hover:from-blue-700 hover:to-indigo-700 transition-all font-medium shadow-lg hover:shadow-xl"
+            className="flex items-center space-x-2 px-4 py-2 bg-gradient-to-r from-rose-900 to-amber-600 text-white rounded-xl hover:from-rose-950 hover:to-amber-700 transition-all font-medium shadow-lg hover:shadow-xl"
           >
             <Download className="h-4 w-4" />
-            <span>Export</span>
+            <span>Export PDF</span>
           </button>
         </div>
       </div>
 
       {/* Summary Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 md:gap-6">
-        <div className="bg-gradient-to-r from-blue-500 to-blue-600 p-4 md:p-6 rounded-2xl text-white">
+        <div className="bg-gradient-to-r from-amber-500 to-amber-600 p-4 md:p-6 rounded-2xl text-white">
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-blue-100 text-sm font-medium">Total Revenue</p>
+              <p className="text-amber-100 text-sm font-medium">Completed sales</p>
               <p className="text-xl md:text-2xl font-bold">{state.settings.currency} {totalRevenue.toFixed(2)}</p>
             </div>
             <div className="bg-white/20 p-3 rounded-xl">
@@ -143,7 +152,7 @@ export function TransactionsManager() {
         <div className="bg-gradient-to-r from-green-500 to-green-600 p-4 md:p-6 rounded-2xl text-white">
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-green-100 text-sm font-medium">Total Transactions</p>
+              <p className="text-green-100 text-sm font-medium">Sales counted</p>
               <p className="text-xl md:text-2xl font-bold">{totalTransactions}</p>
             </div>
             <div className="bg-white/20 p-3 rounded-xl">
@@ -155,7 +164,7 @@ export function TransactionsManager() {
         <div className="bg-gradient-to-r from-purple-500 to-purple-600 p-4 md:p-6 rounded-2xl text-white">
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-purple-100 text-sm font-medium">Average Sale</p>
+              <p className="text-purple-100 text-sm font-medium">Average completed sale</p>
               <p className="text-xl md:text-2xl font-bold">{state.settings.currency} {averageTransaction.toFixed(2)}</p>
             </div>
             <div className="bg-white/20 p-3 rounded-xl">
@@ -176,7 +185,8 @@ export function TransactionsManager() {
                 placeholder="Search by receipt, customer, or cashier..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full pl-10 pr-4 py-3 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                className="w-full pl-10 pr-4 py-3 border border-gray-200 rounded-xl focus:ring-2 focus:ring-amber-500 focus:border-transparent"
+                aria-label="Search transactions by receipt, customer, or cashier"
               />
             </div>
           </div>
@@ -184,7 +194,7 @@ export function TransactionsManager() {
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="px-4 py-3 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            className="select"
           >
             <option value="all">All Status</option>
             <option value="completed">Completed</option>
@@ -197,24 +207,23 @@ export function TransactionsManager() {
           <select
             value={paymentFilter}
             onChange={(e) => setPaymentFilter(e.target.value)}
-            className="px-4 py-3 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            className="select"
           >
             <option value="all">All Payments</option>
             <option value="cash">Cash</option>
-            <option value="card">Card</option>
-            <option value="digital">Digital</option>
-            <option value="credit">Credit</option>
+            <option value="mpesa">M-Pesa</option>
+            <option value="bank">Bank</option>
           </select>
 
           <select
             value={dateFilter}
             onChange={(e) => setDateFilter(e.target.value)}
-            className="px-4 py-3 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            className="select"
           >
             <option value="all">All Time</option>
             <option value="today">Today</option>
-            <option value="week">This Week</option>
-            <option value="month">This Month</option>
+            <option value="week">Last 7 Days</option>
+            <option value="month">Last 30 Days</option>
           </select>
         </div>
       </div>
@@ -255,6 +264,15 @@ export function TransactionsManager() {
               </tr>
             </thead>
             <tbody className="bg-white divide-y divide-gray-200">
+              {filteredTransactions.length === 0 && (
+                <tr>
+                  <td colSpan={9} className="px-6 py-14 text-center">
+                    <Receipt className="mx-auto h-10 w-10 text-gray-300" />
+                    <p className="mt-3 font-semibold text-gray-700">No transactions found</p>
+                    <p className="mt-1 text-sm text-gray-500">Try changing your search or filters.</p>
+                  </td>
+                </tr>
+              )}
               {filteredTransactions.map((transaction) => (
                 <tr key={transaction.id} className="hover:bg-gray-50 transition-colors">
                   <td className="px-4 md:px-6 py-4 whitespace-nowrap">
@@ -287,7 +305,7 @@ export function TransactionsManager() {
                   <td className="px-4 md:px-6 py-4 whitespace-nowrap">
                     <div className="flex items-center space-x-2">
                       {getPaymentIcon(transaction.paymentMethod)}
-                      <span className="text-sm text-gray-900 capitalize">{transaction.paymentMethod}</span>
+                      <span className="text-sm text-gray-900">{formatPaymentMethod(transaction.paymentMethod)}</span>
                     </div>
                   </td>
                   <td className="px-4 md:px-6 py-4 whitespace-nowrap">
@@ -301,7 +319,7 @@ export function TransactionsManager() {
                   <td className="px-4 md:px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
                     <button
                       onClick={() => setSelectedTransaction(transaction)}
-                      className="text-blue-600 hover:text-blue-900 p-2 rounded-lg hover:bg-blue-50 transition-colors"
+                      className="text-amber-600 hover:text-amber-900 p-2 rounded-lg hover:bg-amber-50 transition-colors"
                     >
                       <Eye className="h-4 w-4" />
                     </button>
@@ -354,7 +372,7 @@ function TransactionDetailModal({ transaction, onClose }: TransactionDetailModal
     setShowCheckout(true);
   };
 
-  const handleCheckoutComplete = async (_completedSale: Sale) => {
+  const handleCheckoutComplete = async () => {
     try {
       // Delete the draft sale from Supabase
       await salesService.delete(transaction.id);
@@ -429,10 +447,6 @@ function TransactionDetailModal({ transaction, onClose }: TransactionDetailModal
                   <p className="text-gray-600">Card Ending</p>
                   <p className="font-medium">****{transaction.cardDetails.lastFourDigits}</p>
                 </div>
-                <div>
-                  <p className="text-gray-600">Holder</p>
-                  <p className="font-medium">{transaction.cardDetails.holderName}</p>
-                </div>
               </div>
             </div>
           )}
@@ -487,7 +501,7 @@ function TransactionDetailModal({ transaction, onClose }: TransactionDetailModal
 
           {/* Notes */}
           {transaction.notes && (
-            <div className="bg-blue-50 rounded-2xl p-4">
+            <div className="bg-amber-50 rounded-2xl p-4">
               <h3 className="text-lg font-semibold text-gray-900 mb-2">Notes</h3>
               <p className="text-gray-700">{transaction.notes}</p>
             </div>

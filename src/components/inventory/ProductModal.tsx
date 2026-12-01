@@ -1,8 +1,18 @@
-import React, { useState, useEffect } from 'react';
-import { X, Scale } from 'lucide-react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { X, Scale, Check, ChevronDown, Plus } from 'lucide-react';
 import { Product, ProductBatch } from '../../types';
 import { useApp } from '../../context/SupabaseAppContext';
 import Swal from 'sweetalert2';
+
+const PRODUCT_CATEGORIES = [
+  'Beer',
+  'Wine',
+  'Spirits',
+  'Ready to Drink',
+  'Mixers',
+  'Snacks',
+  'Accessories',
+];
 
 interface ProductModalProps {
   isOpen: boolean;
@@ -17,6 +27,10 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
     name: '',
     sku: '',
     barcode: '',
+    brand: '',
+    volumeMl: '',
+    abv: '',
+    ageRestricted: true,
     price: '',
     cost: '',
     stock: '',
@@ -33,13 +47,43 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
   });
   
   const [batches, setBatches] = useState<ProductBatch[]>([]);
+  const [categoryOpen, setCategoryOpen] = useState(false);
+  const [activeCategoryIndex, setActiveCategoryIndex] = useState(-1);
+  const categoryPickerRef = useRef<HTMLDivElement>(null);
+  const filteredCategories = useMemo(() => {
+    const query = formData.category.trim().toLocaleLowerCase();
+    return query
+      ? PRODUCT_CATEGORIES.filter(category => category.toLocaleLowerCase().includes(query))
+      : PRODUCT_CATEGORIES;
+  }, [formData.category]);
+  const categoryAlreadyExists = PRODUCT_CATEGORIES.some(
+    category => category.toLocaleLowerCase() === formData.category.trim().toLocaleLowerCase()
+  );
 
   useEffect(() => {
+    if (!categoryOpen) return;
+    const closeOnOutsidePointer = (event: PointerEvent) => {
+      if (!categoryPickerRef.current?.contains(event.target as Node)) {
+        setCategoryOpen(false);
+        setActiveCategoryIndex(-1);
+      }
+    };
+    document.addEventListener('pointerdown', closeOnOutsidePointer);
+    return () => document.removeEventListener('pointerdown', closeOnOutsidePointer);
+  }, [categoryOpen]);
+
+  useEffect(() => {
+    setCategoryOpen(false);
+    setActiveCategoryIndex(-1);
     if (product) {
       setFormData({
         name: product.name,
         sku: product.sku,
         barcode: product.barcode || '',
+        brand: product.brand || '',
+        volumeMl: product.volumeMl?.toString() || '',
+        abv: product.abv?.toString() || '',
+        ageRestricted: product.ageRestricted ?? true,
         price: product.price.toString(),
         cost: product.cost.toString(),
         stock: product.stock.toString(),
@@ -60,6 +104,10 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
         name: '',
         sku: '',
         barcode: '',
+        brand: '',
+        volumeMl: '',
+        abv: '',
+        ageRestricted: true,
         price: '',
         cost: '',
         stock: '',
@@ -96,6 +144,26 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
       await Swal.fire({
         title: 'Error!',
         text: 'Please enter a category',
+        icon: 'error',
+        confirmButtonText: 'OK'
+      });
+      return;
+    }
+
+    if (formData.volumeMl && (!Number.isFinite(Number(formData.volumeMl)) || Number(formData.volumeMl) <= 0)) {
+      await Swal.fire({
+        title: 'Check bottle size',
+        text: 'Bottle or pack size must be a positive number of millilitres.',
+        icon: 'error',
+        confirmButtonText: 'OK'
+      });
+      return;
+    }
+
+    if (formData.abv && (!Number.isFinite(Number(formData.abv)) || Number(formData.abv) < 0 || Number(formData.abv) > 100)) {
+      await Swal.fire({
+        title: 'Check alcohol percentage',
+        text: 'ABV must be between 0 and 100 percent.',
         icon: 'error',
         confirmButtonText: 'OK'
       });
@@ -177,6 +245,10 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
       stock: formData.trackInventory ? parseInt(formData.stock) : 999999,
       minStock: formData.trackInventory ? parseInt(formData.minStock) : 0,
       category: formData.category,
+      brand: formData.brand.trim() || undefined,
+      volumeMl: formData.volumeMl ? parseInt(formData.volumeMl, 10) : undefined,
+      abv: formData.abv ? parseFloat(formData.abv) : undefined,
+      ageRestricted: formData.ageRestricted,
       description: formData.description,
       taxable: formData.taxable,
       active: formData.active,
@@ -232,6 +304,37 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
     }));
   };
 
+  const chooseCategory = (category: string) => {
+    setFormData(prev => ({ ...prev, category }));
+    setCategoryOpen(false);
+    setActiveCategoryIndex(-1);
+  };
+
+  const handleCategoryKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Escape') {
+      setCategoryOpen(false);
+      setActiveCategoryIndex(-1);
+      return;
+    }
+
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      setCategoryOpen(true);
+      setActiveCategoryIndex(current => {
+        if (filteredCategories.length === 0) return -1;
+        if (event.key === 'ArrowDown') return (current + 1) % filteredCategories.length;
+        return current <= 0 ? filteredCategories.length - 1 : current - 1;
+      });
+      return;
+    }
+
+    if (event.key === 'Enter' && categoryOpen && activeCategoryIndex >= 0) {
+      event.preventDefault();
+      const category = filteredCategories[activeCategoryIndex];
+      if (category) chooseCategory(category);
+    }
+  };
+
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file && file.type.startsWith('image/')) {
@@ -259,7 +362,7 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
     setBatches(prev => [...prev, newBatch]);
   };
 
-  const updateBatch = (index: number, field: keyof ProductBatch, value: any) => {
+  const updateBatch = <K extends keyof ProductBatch,>(index: number, field: K, value: ProductBatch[K]) => {
     setBatches(prev => prev.map((batch, i) => 
       i === index ? { ...batch, [field]: value } : batch
     ));
@@ -307,15 +410,94 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
                 <label className="block text-sm font-medium text-gray-700 mb-2">
                   Category *
                 </label>
-                <input
-                  type="text"
-                  name="category"
-                  value={formData.category}
-                  onChange={handleChange}
-                  required
-                  className="input"
-                  placeholder="Enter category"
-                />
+                <div ref={categoryPickerRef} className="relative">
+                  <div className="relative">
+                    <input
+                      id="product-category-input"
+                      type="text"
+                      name="category"
+                      value={formData.category}
+                      onChange={event => {
+                        setFormData(prev => ({ ...prev, category: event.target.value }));
+                        setCategoryOpen(true);
+                        setActiveCategoryIndex(-1);
+                      }}
+                      onFocus={() => setCategoryOpen(true)}
+                      onKeyDown={handleCategoryKeyDown}
+                      required
+                      role="combobox"
+                      aria-autocomplete="list"
+                      aria-expanded={categoryOpen}
+                      aria-controls="product-category-options"
+                      aria-activedescendant={activeCategoryIndex >= 0 ? `product-category-option-${activeCategoryIndex}` : undefined}
+                      className="input pr-12"
+                      placeholder="Choose or enter a category"
+                    />
+                    <button
+                      type="button"
+                      aria-label={categoryOpen ? 'Hide category options' : 'Show category options'}
+                      aria-expanded={categoryOpen}
+                      onClick={() => {
+                        setCategoryOpen(open => !open);
+                        setActiveCategoryIndex(-1);
+                      }}
+                      className="absolute right-2 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-gray-500 transition-colors hover:bg-amber-50 hover:text-amber-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+                    >
+                      <ChevronDown className={`h-4 w-4 transition-transform duration-200 ${categoryOpen ? 'rotate-180' : ''}`} />
+                    </button>
+                  </div>
+
+                  {categoryOpen && (
+                    <div
+                      id="product-category-options"
+                      role="listbox"
+                      aria-label="Product categories"
+                      className="absolute left-0 right-0 z-50 mt-2 max-h-64 overflow-y-auto rounded-2xl border border-gray-200 bg-white p-2 shadow-xl shadow-gray-900/10 ring-1 ring-black/5 animate-scale-in"
+                    >
+                      <p className="px-3 pb-2 pt-1 text-[11px] font-semibold uppercase tracking-wider text-gray-400">
+                        Categories
+                      </p>
+                      {filteredCategories.map((category, index) => {
+                        const selected = category.toLocaleLowerCase() === formData.category.trim().toLocaleLowerCase();
+                        const active = index === activeCategoryIndex;
+                        return (
+                          <button
+                            id={`product-category-option-${index}`}
+                            key={category}
+                            type="button"
+                            role="option"
+                            aria-selected={selected}
+                            onMouseDown={event => event.preventDefault()}
+                            onMouseEnter={() => setActiveCategoryIndex(index)}
+                            onClick={() => chooseCategory(category)}
+                            className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-sm transition-colors ${
+                              active || selected
+                                ? 'bg-amber-50 font-medium text-amber-900'
+                                : 'text-gray-700 hover:bg-gray-50'
+                            }`}
+                          >
+                            <span>{category}</span>
+                            {selected && <Check className="h-4 w-4 text-amber-700" />}
+                          </button>
+                        );
+                      })}
+
+                      {formData.category.trim() && !categoryAlreadyExists && (
+                        <button
+                          type="button"
+                          role="option"
+                          aria-selected="false"
+                          onMouseDown={event => event.preventDefault()}
+                          onClick={() => chooseCategory(formData.category.trim())}
+                          className="mt-1 flex w-full items-center gap-2 rounded-xl border-t border-gray-100 px-3 py-3 text-left text-sm font-medium text-amber-800 transition-colors hover:bg-amber-50"
+                        >
+                          <Plus className="h-4 w-4" />
+                          <span className="min-w-0 flex-1 truncate">Create “{formData.category.trim()}”</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
 
               <div>
@@ -364,6 +546,63 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
           </div>
 
           <div>
+            <h3 className="text-lg font-semibold text-gray-900 mb-4">Bottle Details</h3>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">Brand</label>
+                <input
+                  type="text"
+                  name="brand"
+                  value={formData.brand}
+                  onChange={handleChange}
+                  className="input"
+                  placeholder="e.g. Jameson"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">Bottle or pack size (ml)</label>
+                <input
+                  type="number"
+                  name="volumeMl"
+                  min="1"
+                  step="1"
+                  value={formData.volumeMl}
+                  onChange={handleChange}
+                  className="input"
+                  placeholder="e.g. 750"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">Alcohol by volume (ABV %)</label>
+                <input
+                  type="number"
+                  name="abv"
+                  min="0"
+                  max="100"
+                  step="0.1"
+                  value={formData.abv}
+                  onChange={handleChange}
+                  className="input"
+                  placeholder="e.g. 40"
+                />
+              </div>
+              <label className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
+                <input
+                  type="checkbox"
+                  name="ageRestricted"
+                  checked={formData.ageRestricted}
+                  onChange={handleChange}
+                  className="mt-1 h-5 w-5 rounded border-gray-300 text-amber-600 focus:ring-amber-500"
+                />
+                <span>
+                  <span className="block text-sm font-semibold text-gray-900">Require age verification</span>
+                  <span className="mt-1 block text-xs text-gray-600">Keep enabled for alcohol and any age-restricted product.</span>
+                </span>
+              </label>
+            </div>
+          </div>
+
+          <div>
             <h3 className="text-lg font-semibold text-gray-900 mb-4">Pricing & Stock</h3>
             
             <div className="mb-4">
@@ -373,7 +612,7 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
                   name="isWeightBased"
                   checked={formData.isWeightBased}
                   onChange={handleChange}
-                  className="rounded border-gray-300 text-blue-600 focus:ring-blue-500 h-5 w-5"
+                  className="rounded border-gray-300 text-amber-600 focus:ring-amber-500 h-5 w-5"
                 />
                 <div className="flex items-center space-x-2">
                   <Scale className="h-4 w-4 text-gray-500" />
@@ -464,7 +703,7 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
                   name="trackInventory"
                   checked={formData.trackInventory}
                   onChange={handleChange}
-                  className="rounded border-gray-300 text-blue-600 focus:ring-blue-500 h-5 w-5"
+                  className="rounded border-gray-300 text-amber-600 focus:ring-amber-500 h-5 w-5"
                 />
                 <div className="flex items-center space-x-2">
                   <span className="text-sm font-medium text-gray-700">Track inventory for this product</span>
@@ -584,7 +823,7 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
                         </label>
                         <input
                           type="date"
-                          value={batch.manufacturingDate.toISOString().split('T')[0]}
+                          value={batch.manufacturingDate?.toISOString().split('T')[0] || ''}
                           onChange={(e) => updateBatch(index, 'manufacturingDate', new Date(e.target.value))}
                           className="input input-sm"
                         />
@@ -596,7 +835,7 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
                         </label>
                         <input
                           type="date"
-                          value={batch.expiryDate.toISOString().split('T')[0]}
+                          value={batch.expiryDate?.toISOString().split('T')[0] || ''}
                           onChange={(e) => updateBatch(index, 'expiryDate', new Date(e.target.value))}
                           className="input input-sm"
                         />
@@ -653,7 +892,7 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
                   name="taxable"
                   checked={formData.taxable}
                   onChange={handleChange}
-                  className="rounded border-gray-300 text-blue-600 focus:ring-blue-500 h-5 w-5"
+                  className="rounded border-gray-300 text-amber-600 focus:ring-amber-500 h-5 w-5"
                 />
                 <span className="ml-2 text-sm text-gray-700">Taxable</span>
               </label>
@@ -664,7 +903,7 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
                   name="active"
                   checked={formData.active}
                   onChange={handleChange}
-                  className="rounded border-gray-300 text-blue-600 focus:ring-blue-500 h-5 w-5"
+                  className="rounded border-gray-300 text-amber-600 focus:ring-amber-500 h-5 w-5"
                 />
                 <span className="ml-2 text-sm text-gray-700">Active</span>
               </label>

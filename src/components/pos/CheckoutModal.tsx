@@ -1,11 +1,24 @@
 import { useState, useEffect } from 'react';
-import { X, CreditCard, Banknote, Smartphone, Check, Receipt, AlertCircle, Gift } from 'lucide-react';
-import { Sale, CardDetails, AppliedDiscount, CartItem } from '../../types';
+import { X, Banknote, Smartphone, Landmark, Check, Gift, ShieldCheck, ArrowLeft, Plus, Minus, Trash2 } from 'lucide-react';
+import { AcceptedPaymentMethod, Sale, AppliedDiscount, CartItem } from '../../types';
 import { useApp, checkDiscountEligibility, useInvoiceGeneration } from '../../context/SupabaseAppContext';
 import { useAuth } from '../../context/AuthContext';
 import { ReceiptPrint } from './ReceiptPrint';
-import { salesService, customersService, productsService } from '../../lib/services';
+import { cashierShiftsService, salesService, customersService, productsService } from '../../lib/services';
 import { swalConfig } from '../../lib/sweetAlert';
+import { preparePaymentSound } from '../../lib/paymentSound';
+import { CashierPinModal } from '../auth/CashierPinModal';
+
+function checkoutFailureMessage(error: unknown) {
+  const message = error && typeof error === 'object' && 'message' in error
+    ? String((error as { message?: unknown }).message || '')
+    : '';
+  if (message.includes('Insufficient stock')) return 'Stock changed while this order was open. Review the cart and try again.';
+  if (message.includes('credit available')) return 'The customer no longer has enough credit available for this sale.';
+  if (message.includes('open shift')) return 'Open a cashier shift before completing this sale.';
+  if (message.includes('subtotal') || message.includes('product prices')) return 'A product price changed. Review the cart before retrying.';
+  return 'Payment could not be recorded. No sale was saved; please retry or ask a manager for help.';
+}
 
 interface CheckoutModalProps {
   isOpen: boolean;
@@ -13,110 +26,33 @@ interface CheckoutModalProps {
   onComplete: (sale: Sale) => void;
 }
 
+const ACCEPTED_PAYMENT_METHODS = [
+  { id: 'cash', label: 'Cash', icon: Banknote },
+  { id: 'mpesa', label: 'M-Pesa', icon: Smartphone },
+  { id: 'bank', label: 'Bank', icon: Landmark },
+] as const;
+
 export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProps) {
   const { state, dispatch } = useApp();
-  const { user } = useAuth();
+  const { user, profile } = useAuth();
+  const activeTabForDisplay = state.salesTabs.find(tab => tab.id === state.activeSalesTab);
+  const activeTabOwnerName = activeTabForDisplay?.userId
+    ? state.users.find(account => account.id === activeTabForDisplay.userId)?.name
+    : undefined;
+  const isPrivilegedUser = profile?.role === 'admin' || profile?.role === 'manager';
   const generateInvoice = useInvoiceGeneration();
-  const [paymentMethod, setPaymentMethod] = useState('cash');
+  const [paymentMethod, setPaymentMethod] = useState<AcceptedPaymentMethod>('cash');
   const [amountPaid, setAmountPaid] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
   const [showReceipt, setShowReceipt] = useState(false);
+  const [showCashierPin, setShowCashierPin] = useState(false);
+  const [cashierConfirmedId, setCashierConfirmedId] = useState<string | null>(null);
   const [completedSale, setCompletedSale] = useState<Sale | null>(null);
-  const [creditNotes, setCreditNotes] = useState('');
   const [appliedDiscounts, setAppliedDiscounts] = useState<AppliedDiscount[]>([]);
   const [freeGifts, setFreeGifts] = useState<CartItem[]>([]);
   const [showDiscountAlert, setShowDiscountAlert] = useState(false);
-  const [cardDetails, setCardDetails] = useState<Partial<CardDetails>>({
-    bankName: '',
-    cardType: 'unknown',
-    cardNumber: '',
-    lastFourDigits: '',
-    holderName: '',
-  });
-
-  // Sri Lankan banks list
-  const sriLankanBanks = [
-    'Bank of Ceylon',
-    'People\'s Bank',
-    'Commercial Bank of Ceylon PLC',
-    'Hatton National Bank PLC',
-    'Sampath Bank PLC',
-    'Nations Trust Bank PLC',
-    'DFCC Bank PLC',
-    'Pan Asia Banking Corporation PLC',
-    'Seylan Bank PLC',
-    'Union Bank of Colombo PLC',
-    'National Development Bank PLC',
-    'Regional Development Bank',
-    'Sanasa Development Bank PLC',
-    'HDFC Bank',
-    'Standard Chartered Bank',
-    'Citibank N.A.',
-    'MCB Bank Limited',
-    'Habib Bank Limited',
-    'Deutsche Bank AG',
-    'ICBC'
-  ];
-
-  // Function to detect card type from card number
-  const detectCardType = (cardNumber: string): 'visa' | 'mastercard' | 'amex' | 'discover' | 'unknown' => {
-    const cleanNumber = cardNumber.replace(/\s/g, '');
-    
-    if (/^4/.test(cleanNumber)) {
-      return 'visa';
-    } else if (/^5[1-5]/.test(cleanNumber) || /^2[2-7]/.test(cleanNumber)) {
-      return 'mastercard';
-    } else if (/^3[47]/.test(cleanNumber)) {
-      return 'amex';
-    } else if (/^6/.test(cleanNumber)) {
-      return 'discover';
-    }
-    
-    return 'unknown';
-  };
-
-  // Function to format card number with spaces
-  const formatCardNumber = (value: string) => {
-    const cleanValue = value.replace(/\s/g, '');
-    const cardType = detectCardType(cleanValue);
-    
-    if (cardType === 'amex') {
-      // Amex format: 4-6-5
-      return cleanValue.replace(/(\d{4})(\d{0,6})(\d{0,5})/, (_, p1, p2, p3) => {
-        let formatted = p1;
-        if (p2) formatted += ' ' + p2;
-        if (p3) formatted += ' ' + p3;
-        return formatted;
-      });
-    } else {
-      // Visa, Mastercard, Discover format: 4-4-4-4
-      return cleanValue.replace(/(\d{4})(?=\d)/g, '$1 ').trim();
-    }
-  };
-
-  // Function to get expected card number length
-  const getCardNumberLength = (cardType: string) => {
-    return cardType === 'amex' ? 15 : 16;
-  };
-
-  // Function to handle card number input
-  const handleCardNumberChange = (value: string) => {
-    const cleanValue = value.replace(/\s/g, '');
-    const cardType = detectCardType(cleanValue);
-    const maxLength = getCardNumberLength(cardType);
-    
-    if (cleanValue.length <= maxLength) {
-      const formattedValue = formatCardNumber(cleanValue);
-      const lastFour = cleanValue.slice(-4);
-      
-      setCardDetails(prev => ({
-        ...prev,
-        cardNumber: formattedValue,
-        cardType,
-        lastFourDigits: lastFour
-      }));
-    }
-  };
+  const [ageVerified, setAgeVerified] = useState(false);
+  const [checkoutStep, setCheckoutStep] = useState<'review' | 'payment'>('review');
 
   // Calculate totals
   const subtotal = state.cart.reduce((sum, item) => {
@@ -134,16 +70,12 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
       setIsProcessing(false);
       setShowReceipt(false);
       setCompletedSale(null);
-      setCreditNotes('');
+      setShowCashierPin(false);
+      setCashierConfirmedId(null);
       setShowDiscountAlert(false);
+      setAgeVerified(false);
+      setCheckoutStep('review');
       setPaymentMethod('cash');
-      setCardDetails({
-        bankName: '',
-        cardType: 'unknown',
-        cardNumber: '',
-        lastFourDigits: '',
-        holderName: '',
-      });
     }
   }, [isOpen]);
 
@@ -153,7 +85,6 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
 
     const eligibleDiscounts: AppliedDiscount[] = [];
     const gifts: CartItem[] = [];
-    let autoDiscountAmount = 0;
 
     state.discounts.forEach(discount => {
       if (checkDiscountEligibility(
@@ -162,7 +93,7 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
         state.selectedCustomer, 
         paymentMethod, 
         subtotal,
-        paymentMethod === 'card' ? cardDetails : undefined
+        undefined
       )) {
         if (discount.type === 'free_gift' && discount.freeGiftProducts) {
           // Add free gifts
@@ -198,7 +129,6 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
           }
 
           if (discountAmount > 0) {
-            autoDiscountAmount += discountAmount;
             eligibleDiscounts.push({
               discountId: discount.id,
               discountName: discount.name,
@@ -217,48 +147,78 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
     if (eligibleDiscounts.length > 0) {
       setShowDiscountAlert(true);
     }
-  }, [isOpen, state.cart, state.selectedCustomer, paymentMethod, subtotal, state.discounts, state.products, cardDetails]);
+  }, [isOpen, state.cart, state.selectedCustomer, paymentMethod, subtotal, state.discounts, state.products]);
 
   const totalAutoDiscount = appliedDiscounts.reduce((sum, discount) => sum + discount.discountAmount, 0);
   const totalDiscount = manualDiscount + totalAutoDiscount;
   const taxAmount = (subtotal - totalDiscount) * (state.settings.taxRate / 100);
   const total = subtotal - totalDiscount + taxAmount;
   const change = parseFloat(amountPaid) - total;
-
-  // Check if customer has enough credit limit for credit payment
-  const canPayWithCredit = state.selectedCustomer && 
-    (state.selectedCustomer.creditLimit - state.selectedCustomer.creditUsed) >= total;
+  const requiresAgeVerification = [...state.cart, ...freeGifts].some(item => item.product.ageRestricted !== false);
 
   // Check if payment can be processed
   const canProcessPayment = () => {
     if (isProcessing) return false;
+    if (requiresAgeVerification && !ageVerified) return false;
     
-    switch (paymentMethod) {
-      case 'cash':
-        return amountPaid && parseFloat(amountPaid) >= total;
-      case 'card':
-        return cardDetails.bankName && 
-               cardDetails.holderName && 
-               cardDetails.cardNumber && 
-               cardDetails.cardType !== 'unknown' &&
-               ((cardDetails.cardType === 'amex' && cardDetails.cardNumber.replace(/\s/g, '').length === 15) ||
-                (cardDetails.cardType !== 'amex' && cardDetails.cardNumber.replace(/\s/g, '').length === 16));
-      case 'credit':
-        return canPayWithCredit;
-      case 'digital':
-        return true;
-      default:
-        return false;
+    if (paymentMethod === 'cash') return Boolean(amountPaid && parseFloat(amountPaid) >= total);
+    return paymentMethod === 'mpesa' || paymentMethod === 'bank';
+  };
+
+  const updateReviewQuantity = (index: number, quantity: number) => {
+    const item = state.cart[index];
+    if (!item) return;
+
+    if (quantity <= 0) {
+      dispatch({ type: 'REMOVE_FROM_CART', payload: index });
+      return;
     }
+
+    const requestedStock = item.product.isWeightBased ? (item.weight || 1) * quantity : quantity;
+    if (item.product.trackInventory !== false && requestedStock > item.product.stock) {
+      swalConfig.warning(`Only ${item.product.stock} ${item.product.unit || 'units'} of ${item.product.name} are in stock.`);
+      return;
+    }
+
+    const unitPrice = item.product.isWeightBased
+      ? (item.product.pricePerUnit || 0) * (item.weight || 1)
+      : item.product.price;
+    const previousTotal = unitPrice * item.quantity;
+    const nextTotal = unitPrice * quantity;
+    const discount = item.discountType === 'percentage' && previousTotal > 0
+      ? nextTotal * (item.discount / previousTotal)
+      : Math.min(item.discount || 0, nextTotal);
+    const updatedItem = {
+      ...item,
+      quantity,
+      discount,
+      subtotal: nextTotal - discount,
+    };
+    dispatch({ type: 'UPDATE_CART_ITEM', payload: { index, item: updatedItem } });
   };
 
   // Don't render anything if modal is not open and no receipt to show
   if (!isOpen && !showReceipt) return null;
 
   const handlePayment = async () => {
+    if (requiresAgeVerification && !ageVerified) return;
+    if (!user || cashierConfirmedId !== user.id) {
+      setShowCashierPin(true);
+      return;
+    }
+    const cashierName = state.currentUser?.name || profile?.name || profile?.phone || user?.phone || 'Unknown';
+    const activeTable = state.salesTabs.find(tab => tab.id === state.activeSalesTab);
+    const playSuccessSound = preparePaymentSound();
     setIsProcessing(true);
     
     try {
+      const activeShift = user ? await cashierShiftsService.getActive(user.id) : null;
+      if (!activeShift) {
+        setIsProcessing(false);
+        swalConfig.warning('This sale cannot be completed without an open cashier shift.');
+        return;
+      }
+
       // Simulate payment processing
       await new Promise(resolve => setTimeout(resolve, 2000));
 
@@ -274,16 +234,15 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
         discountAmount: totalDiscount,
         taxAmount,
         total,
-        paymentMethod: paymentMethod as 'cash' | 'card' | 'digital' | 'credit',
-        cardDetails: paymentMethod === 'card' ? {
-          ...cardDetails as CardDetails,
-          id: Date.now().toString()
-        } : undefined,
-        status: paymentMethod === 'credit' ? 'credit' : 'completed',
-        cashier: user?.user_metadata?.full_name || user?.email || 'Unknown',
+        paymentMethod,
+        status: 'completed',
+        cashier: cashierName,
+        cashierId: user?.id,
+        tableName: activeTable?.name,
         timestamp: new Date(),
         receiptNumber: invoiceNumber,
-        notes: paymentMethod === 'credit' ? creditNotes : undefined,
+        ageVerified: requiresAgeVerification ? ageVerified : false,
+        shiftId: activeShift.id,
         appliedDiscounts,
         freeGifts: freeGifts.length > 0 ? freeGifts : undefined,
       };
@@ -292,55 +251,17 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
       const savedSale = await salesService.create(sale);
       dispatch({ type: 'ADD_SALE', payload: savedSale });
 
-      // Update inventory in Supabase and local state
-      for (const item of state.cart) {
-        try {
-          const product = state.products.find(p => p.id === item.product.id);
-          if (product && product.trackInventory) { // Only update if inventory is tracked
-            const quantityToDeduct = item.weight || item.quantity;
-            const updatedProduct = {
-              ...product,
-              stock: product.stock - quantityToDeduct,
-              updatedAt: new Date(),
-            };
-            await productsService.update(product.id, updatedProduct);
-            dispatch({ type: 'UPDATE_PRODUCT', payload: updatedProduct });
-          }
-        } catch (error) {
-          console.error(`Error updating inventory for product ${item.product.name}:`, error);
-          // Log the error but don't fail the entire transaction
-        }
-      }
-
-      // Update customer in Supabase and local state
-      if (paymentMethod === 'credit' && state.selectedCustomer) {
-        try {
-          const updatedCustomer = {
-            ...state.selectedCustomer,
-            creditUsed: state.selectedCustomer.creditUsed + total,
-            totalPurchases: state.selectedCustomer.totalPurchases + total,
-            lastPurchase: new Date(),
-          };
-          await customersService.update(updatedCustomer.id, updatedCustomer);
-          dispatch({ type: 'UPDATE_CUSTOMER', payload: updatedCustomer });
-        } catch (error) {
-          console.error('Error updating customer for credit payment:', error);
-          // Don't fail the entire transaction for customer update issues
-        }
-      } else if (state.selectedCustomer) {
-        try {
-          // Update customer purchase history for other payment methods
-          const updatedCustomer = {
-            ...state.selectedCustomer,
-            totalPurchases: state.selectedCustomer.totalPurchases + total,
-            lastPurchase: new Date(),
-          };
-          await customersService.update(updatedCustomer.id, updatedCustomer);
-          dispatch({ type: 'UPDATE_CUSTOMER', payload: updatedCustomer });
-        } catch (error) {
-          console.error('Error updating customer purchase history:', error);
-          // Don't fail the entire transaction for customer update issues
-        }
+      // Stock and customer balances are committed atomically by database triggers
+      // with the sale, then refreshed for this POS session.
+      try {
+        const [products, customers] = await Promise.all([
+          productsService.getAll(),
+          customersService.getAll(),
+        ]);
+        dispatch({ type: 'SET_PRODUCTS', payload: products });
+        dispatch({ type: 'SET_CUSTOMERS', payload: customers });
+      } catch (refreshError) {
+        console.error('Sale was saved, but stock/customer data could not be refreshed:', refreshError);
       }
 
       dispatch({ type: 'CLEAR_CART' });
@@ -350,11 +271,12 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
       setIsProcessing(false);
       
       // Always show receipt print modal after successful payment
+      playSuccessSound();
       setShowReceipt(true);
     } catch (error) {
       console.error('Payment processing error:', error);
       setIsProcessing(false);
-      swalConfig.error('Payment processing failed. Please try again.');
+      swalConfig.error(checkoutFailureMessage(error));
     }
   };
 
@@ -371,11 +293,11 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
       {/* Only show checkout modal when receipt is not being shown and modal is open */}
       {!showReceipt && isOpen && (
         <div className="modal-overlay">
-          <div className={`modal ${isTouchMode ? 'max-w-lg' : 'max-w-md'}`}>
+          <div className={`modal ${checkoutStep === 'review' ? 'max-w-2xl' : isTouchMode ? 'max-w-lg' : 'max-w-md'}`}>
             {/* Header */}
             <div className="modal-header">
               <h2 className={`font-bold text-gray-900 ${isTouchMode ? 'text-xl' : 'text-lg'}`}>
-                Complete Payment
+                {checkoutStep === 'review' ? 'Review Order' : 'Complete Payment'}
               </h2>
               <button
                 onClick={onClose}
@@ -386,6 +308,145 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
               </button>
             </div>
 
+            {checkoutStep === 'review' ? (
+              <>
+                <div className="modal-body space-y-5">
+                  <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4">
+                    <h3 className="font-semibold text-amber-950">Confirm the products before checkout</h3>
+                    <p className="mt-1 text-sm text-amber-900">Change quantities, remove an item, or return to the product grid to add more.</p>
+                    <p className="mt-2 text-sm font-semibold text-amber-950">Table: {state.salesTabs.find(tab => tab.id === state.activeSalesTab)?.name || 'Sale'} · Cashier: {state.currentUser?.name || profile?.name || profile?.phone || user?.phone || 'Unknown'}</p>
+                  </div>
+
+                  {state.selectedCustomer && (
+                    <div className="rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-sm">
+                      <span className="text-gray-500">Customer: </span>
+                      <span className="font-medium text-gray-900">{state.selectedCustomer.name}</span>
+                    </div>
+                  )}
+
+                  <div className="max-h-80 space-y-3 overflow-y-auto pr-1">
+                    {state.cart.map((item, index) => {
+                      const unitPrice = item.product.isWeightBased
+                        ? (item.product.pricePerUnit || 0) * (item.weight || 1)
+                        : item.product.price;
+                      const nextStockUsage = item.product.isWeightBased
+                        ? (item.weight || 1) * (item.quantity + 1)
+                        : item.quantity + 1;
+                      const atStockLimit = item.product.trackInventory !== false && nextStockUsage > item.product.stock;
+
+                      return (
+                        <div key={`${item.product.id}-${index}`} className="rounded-2xl border border-gray-200 bg-white p-4">
+                          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate font-semibold text-gray-900">{item.product.name}</p>
+                              <p className="mt-1 text-sm text-gray-500">
+                                {state.settings.currency} {unitPrice.toFixed(2)} each
+                                {item.weight ? ` · ${item.weight} ${item.product.unit || 'unit'}` : ''}
+                              </p>
+                              {item.product.trackInventory !== false && (
+                                <p className="mt-1 text-xs text-gray-500">In stock: {item.product.stock} {item.product.unit || 'units'}</p>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                aria-label={`Decrease ${item.product.name} quantity`}
+                                onClick={() => updateReviewQuantity(index, item.quantity - 1)}
+                                className="btn btn-secondary h-10 w-10 justify-center p-0"
+                              >
+                                <Minus className="h-4 w-4" />
+                              </button>
+                              <span className="min-w-8 text-center font-semibold text-gray-900">{item.quantity}</span>
+                              <button
+                                type="button"
+                                aria-label={`Increase ${item.product.name} quantity`}
+                                onClick={() => updateReviewQuantity(index, item.quantity + 1)}
+                                disabled={atStockLimit}
+                                className="btn btn-secondary h-10 w-10 justify-center p-0 disabled:cursor-not-allowed disabled:opacity-40"
+                              >
+                                <Plus className="h-4 w-4" />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`Remove ${item.product.name}`}
+                                onClick={() => updateReviewQuantity(index, 0)}
+                                className="ml-1 rounded-xl p-2 text-red-600 transition-colors hover:bg-red-50 hover:text-red-800"
+                              >
+                                <Trash2 className="h-5 w-5" />
+                              </button>
+                            </div>
+                          </div>
+                          <div className="mt-3 flex justify-between border-t border-gray-100 pt-3 text-sm">
+                            <span className="text-gray-500">Line total</span>
+                            <span className="font-semibold text-gray-900">{state.settings.currency} {item.subtotal.toFixed(2)}</span>
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                    {freeGifts.map((gift, index) => (
+                      <div key={`review-gift-${gift.product.id}-${index}`} className="flex items-center justify-between rounded-2xl border border-green-200 bg-green-50 p-4 text-sm">
+                        <div className="flex min-w-0 items-center gap-3">
+                          <Gift className="h-5 w-5 shrink-0 text-green-700" />
+                          <div className="min-w-0">
+                            <p className="truncate font-semibold text-green-900">{gift.product.name}</p>
+                            <p className="text-green-700">Promotional gift · quantity {gift.quantity}</p>
+                          </div>
+                        </div>
+                        <span className="font-semibold text-green-800">FREE</span>
+                      </div>
+                    ))}
+
+                    {state.cart.length === 0 && (
+                      <div className="rounded-2xl border border-dashed border-gray-300 p-8 text-center text-gray-500">
+                        The order is empty. Return to the product grid to add items.
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-2 border-t border-gray-200 pt-4 text-sm">
+                    <div className="flex justify-between text-gray-600">
+                      <span>Subtotal</span>
+                      <span>{state.settings.currency} {subtotal.toFixed(2)}</span>
+                    </div>
+                    {totalDiscount > 0 && (
+                      <div className="flex justify-between text-green-700">
+                        <span>Discounts</span>
+                        <span>-{state.settings.currency} {totalDiscount.toFixed(2)}</span>
+                      </div>
+                    )}
+                    <div className="flex justify-between text-gray-600">
+                      <span>Tax</span>
+                      <span>{state.settings.currency} {taxAmount.toFixed(2)}</span>
+                    </div>
+                    <div className="flex justify-between border-t border-gray-200 pt-3 text-lg font-bold text-gray-900">
+                      <span>Total to pay</span>
+                      <span>{state.settings.currency} {total.toFixed(2)}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="modal-footer flex-col-reverse gap-3 sm:flex-row sm:justify-between">
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="btn btn-secondary btn-md w-full sm:w-auto"
+                  >
+                    Add more products
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCheckoutStep('payment')}
+                    disabled={state.cart.length === 0}
+                    className="btn btn-success btn-md w-full justify-center sm:w-auto disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    Confirm order &amp; continue to payment
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
             <div className="modal-body space-y-6">
               {/* Discount Alert */}
               {showDiscountAlert && appliedDiscounts.length > 0 && (
@@ -468,29 +529,56 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
                 </div>
               </div>
 
+              {requiresAgeVerification && (
+                <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4">
+                  <div className="flex items-start gap-3">
+                    <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-amber-800" />
+                    <div className="flex-1">
+                      <h3 className="font-semibold text-amber-950">Age-restricted items in this sale</h3>
+                      <p className="mt-1 text-sm text-amber-900">
+                        Check valid identification and confirm the customer meets the legal purchase age for your location.
+                      </p>
+                      <label className="mt-3 flex cursor-pointer items-start gap-2 text-sm font-medium text-amber-950">
+                        <input
+                          type="checkbox"
+                          checked={ageVerified}
+                          onChange={(event) => setAgeVerified(event.target.checked)}
+                          disabled={isProcessing}
+                          className="mt-0.5 h-4 w-4 rounded border-amber-400 text-amber-700 focus:ring-amber-600"
+                        />
+                        I checked the customer’s ID and verified their age.
+                      </label>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-950">
+                <p className="font-semibold">Payment cashier: {state.currentUser?.name || profile?.name || profile?.phone || user?.phone || 'Unknown'}</p>
+                <p className="mt-1">Table: {activeTabForDisplay?.name || 'Sale'}</p>
+                {isPrivilegedUser && activeTabOwnerName && activeTabForDisplay?.userId !== user?.id && (
+                  <p className="mt-1">Saved by cashier: {activeTabOwnerName}</p>
+                )}
+                <p className="mt-1 text-xs">The payment will be recorded under this cashier. Close checkout and switch cashier if needed.</p>
+              </div>
+
               {/* Payment Method */}
               <div>
                 <h3 className={`font-semibold text-gray-900 mb-4 ${isTouchMode ? 'text-lg' : 'text-base'}`}>
                   Payment Method
                 </h3>
                 
-                <div className="grid grid-cols-2 gap-3">
-                  {[
-                    { id: 'cash', label: 'Cash', icon: Banknote },
-                    { id: 'card', label: 'Card', icon: CreditCard },
-                    { id: 'digital', label: 'Digital', icon: Smartphone },
-                    { id: 'credit', label: 'Credit', icon: Receipt },
-                  ].map(({ id, label, icon: Icon }) => (
+                <div className="grid grid-cols-3 gap-3">
+                  {ACCEPTED_PAYMENT_METHODS.map(({ id, label, icon: Icon }) => (
                     <button
                       key={id}
                       onClick={() => setPaymentMethod(id)}
-                      disabled={id === 'credit' && !canPayWithCredit}
+                      disabled={isProcessing}
                       className={`flex flex-col items-center space-y-2 p-4 rounded-2xl border-2 transition-all ${
                         paymentMethod === id
-                          ? 'border-blue-500 bg-blue-50 text-blue-700'
+                          ? 'border-amber-500 bg-amber-50 text-amber-700'
                           : 'border-gray-200 hover:border-gray-300'
-                      } ${id === 'credit' && !canPayWithCredit ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}
-                      ${isTouchMode ? 'min-h-[80px]' : 'min-h-[70px]'}`}
+                      } cursor-pointer ${isTouchMode ? 'min-h-[80px]' : 'min-h-[70px]'}`}
                     >
                       <Icon className={`${isTouchMode ? 'h-6 w-6' : 'h-5 w-5'}`} />
                       <span className={`font-medium ${isTouchMode ? 'text-sm' : 'text-xs'}`}>
@@ -500,38 +588,6 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
                   ))}
                 </div>
 
-                {/* Credit Payment Warning */}
-                {paymentMethod === 'credit' && !canPayWithCredit && (
-                  <div className="mt-4 p-3 bg-red-50 border border-red-200 rounded-xl flex items-center space-x-2">
-                    <AlertCircle className="h-5 w-5 text-red-500 flex-shrink-0" />
-                    <span className="text-red-700 text-sm">
-                      {state.selectedCustomer 
-                        ? 'Insufficient credit limit' 
-                        : 'Please select a customer for credit payment'
-                      }
-                    </span>
-                  </div>
-                )}
-
-                {/* Credit Available Info */}
-                {paymentMethod === 'credit' && state.selectedCustomer && (
-                  <div className="mt-4 p-3 bg-blue-50 border border-blue-200 rounded-xl">
-                    <div className="text-sm text-blue-800">
-                      <div className="flex justify-between">
-                        <span>Credit Limit:</span>
-                        <span>{state.settings.currency} {state.selectedCustomer.creditLimit.toFixed(2)}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span>Used:</span>
-                        <span>{state.settings.currency} {state.selectedCustomer.creditUsed.toFixed(2)}</span>
-                      </div>
-                      <div className="flex justify-between font-semibold border-t border-blue-200 pt-1 mt-1">
-                        <span>Available:</span>
-                        <span>{state.settings.currency} {(state.selectedCustomer.creditLimit - state.selectedCustomer.creditUsed).toFixed(2)}</span>
-                      </div>
-                    </div>
-                  </div>
-                )}
               </div>
 
               {/* Cash Payment */}
@@ -572,89 +628,12 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
                 </div>
               )}
 
-              {/* Card Payment Details */}
-              {paymentMethod === 'card' && (
+              {(paymentMethod === 'mpesa' || paymentMethod === 'bank') && (
                 <div>
                   <h3 className={`font-semibold text-gray-900 mb-4 ${isTouchMode ? 'text-lg' : 'text-base'}`}>
-                    Card Details
+                    {paymentMethod === 'mpesa' ? 'M-Pesa Payment' : 'Bank Payment'}
                   </h3>
-                  
-                  <div className="space-y-4">
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-2">
-                        Bank Name *
-                      </label>
-                      <select
-                        value={cardDetails.bankName}
-                        onChange={(e) => setCardDetails(prev => ({ ...prev, bankName: e.target.value }))}
-                        className="select"
-                        disabled={isProcessing}
-                      >
-                        <option value="">Select Bank</option>
-                        {sriLankanBanks.map((bank) => (
-                          <option key={bank} value={bank}>{bank}</option>
-                        ))}
-                      </select>
-                    </div>
-                    
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-2">
-                        Card Number *
-                      </label>
-                      <input
-                        type="text"
-                        value={cardDetails.cardNumber}
-                        onChange={(e) => handleCardNumberChange(e.target.value)}
-                        className="input"
-                        placeholder="Enter card number"
-                        disabled={isProcessing}
-                        maxLength={cardDetails.cardType === 'amex' ? 17 : 19} // Including spaces
-                      />
-                      {cardDetails.cardType !== 'unknown' && cardDetails.cardNumber && (
-                        <div className="mt-2 flex items-center space-x-2">
-                          <span className="text-sm text-gray-600">Detected:</span>
-                          <span className="text-sm font-medium capitalize text-blue-600">
-                            {cardDetails.cardType}
-                          </span>
-                          {cardDetails.cardType === 'visa' && <span className="text-blue-600">💳</span>}
-                          {cardDetails.cardType === 'mastercard' && <span className="text-red-600">💳</span>}
-                          {cardDetails.cardType === 'amex' && <span className="text-green-600">💳</span>}
-                          {cardDetails.cardType === 'discover' && <span className="text-orange-600">💳</span>}
-                        </div>
-                      )}
-                    </div>
-                    
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-2">
-                        Card Holder Name *
-                      </label>
-                      <input
-                        type="text"
-                        value={cardDetails.holderName}
-                        onChange={(e) => setCardDetails(prev => ({ ...prev, holderName: e.target.value }))}
-                        className="input"
-                        placeholder="Name on card"
-                        disabled={isProcessing}
-                      />
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* Credit Notes */}
-              {paymentMethod === 'credit' && (
-                <div>
-                  <h3 className={`font-semibold text-gray-900 mb-4 ${isTouchMode ? 'text-lg' : 'text-base'}`}>
-                    Credit Notes
-                  </h3>
-                  <textarea
-                    value={creditNotes}
-                    onChange={(e) => setCreditNotes(e.target.value)}
-                    placeholder="Add notes for credit transaction..."
-                    className="textarea"
-                    rows={3}
-                    disabled={isProcessing}
-                  />
+                  <p className="text-sm text-gray-600">Confirm the payment has been received before completing this sale.</p>
                 </div>
               )}
             </div>
@@ -662,12 +641,13 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
             {/* Action Buttons */}
             <div className="modal-footer">
               <button
-                onClick={onClose}
+                onClick={() => setCheckoutStep('review')}
                 disabled={isProcessing}
                 className="btn btn-secondary btn-md px-6 py-3"
                 style={{ minHeight: '44px' }}
               >
-                Cancel
+                <ArrowLeft className="mr-2 h-4 w-4" />
+                Edit order
               </button>
               
               <button
@@ -684,11 +664,13 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
                 ) : (
                   <>
                     <Check className="h-4 w-4" />
-                    <span>Complete Payment</span>
+                    <span>{cashierConfirmedId === user?.id ? 'Complete payment' : 'Confirm cashier PIN'}</span>
                   </>
                 )}
               </button>
             </div>
+              </>
+            )}
           </div>
         </div>
       )}
@@ -698,6 +680,19 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
         <ReceiptPrint
           sale={completedSale}
           onClose={handleCloseModal}
+        />
+      )}
+
+      {showCashierPin && (
+        <CashierPinModal
+          title="Confirm cashier before payment"
+          description={`Authenticate the cashier who is taking payment for ${state.salesTabs.find(tab => tab.id === state.activeSalesTab)?.name || 'this sale'}.`}
+          buttonLabel="Confirm cashier"
+          onClose={() => setShowCashierPin(false)}
+          onSuccess={cashierId => {
+            setCashierConfirmedId(cashierId);
+            setShowCashierPin(false);
+          }}
         />
       )}
     </>

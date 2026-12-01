@@ -10,12 +10,15 @@ interface DiscountModalProps {
   discount: Discount | null;
 }
 
+const conditionInputValue = (value: unknown): string | number =>
+  typeof value === 'string' || typeof value === 'number' ? value : '';
+
 export function DiscountModal({ isOpen, onClose, discount }: DiscountModalProps) {
   const { state, dispatch } = useApp();
   const [formData, setFormData] = useState({
     name: '',
     description: '',
-    type: 'percentage' as 'percentage' | 'fixed' | 'free_gift',
+    type: 'percentage' as 'percentage' | 'fixed' | 'bogo' | 'free_gift',
     value: '',
     minAmount: '',
     maxDiscount: '',
@@ -97,23 +100,9 @@ export function DiscountModal({ isOpen, onClose, discount }: DiscountModalProps)
       }
     }
 
-    // Validate card-specific conditions
-    const hasCardTypeCondition = conditions.some(c => c.type === 'card_type');
-    const hasBankNameCondition = conditions.some(c => c.type === 'bank_name');
-    const paymentMethodCondition = conditions.find(c => c.type === 'payment_method');
-    
-    if ((hasCardTypeCondition || hasBankNameCondition) && paymentMethodCondition && paymentMethodCondition.value !== 'card') {
-      swalConfig.warning('Card Type and Bank Name conditions can only be used with Card payment method. Please remove the conflicting payment method condition or change it to "Card".');
+    if (conditions.some(condition => condition.type === 'card_type' || condition.type === 'bank_name')) {
+      swalConfig.warning('Card-specific discount conditions are not supported by M-Pesa, cash, or bank payments. Remove them before saving.');
       return;
-    }
-
-    if ((hasCardTypeCondition || hasBankNameCondition) && !paymentMethodCondition) {
-      const result = await swalConfig.confirm(
-        'Card Payment Condition Warning',
-        'You have Card Type or Bank Name conditions but no Payment Method condition. These conditions will only apply when customers pay with cards. Do you want to continue?',
-        'Continue'
-      );
-      if (!result.isConfirmed) return;
     }
 
     const discountData: Discount = {
@@ -170,7 +159,7 @@ export function DiscountModal({ isOpen, onClose, discount }: DiscountModalProps)
     }]);
   };
 
-  const updateCondition = (index: number, field: keyof DiscountCondition, value: any) => {
+  const updateCondition = <K extends keyof DiscountCondition,>(index: number, field: K, value: DiscountCondition[K]) => {
     setConditions(prev => prev.map((condition, i) => {
       if (i === index) {
         const updatedCondition = { ...condition, [field]: value };
@@ -207,35 +196,6 @@ export function DiscountModal({ isOpen, onClose, discount }: DiscountModalProps)
   };
 
   const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-
-  // Helper function to check for card-specific conditions
-  const getCardConditionWarning = () => {
-    const hasCardTypeCondition = conditions.some(c => c.type === 'card_type');
-    const hasBankNameCondition = conditions.some(c => c.type === 'bank_name');
-    const paymentMethodCondition = conditions.find(c => c.type === 'payment_method');
-    
-    if (hasCardTypeCondition || hasBankNameCondition) {
-      if (paymentMethodCondition && paymentMethodCondition.value !== 'card') {
-        return {
-          type: 'error',
-          message: 'Conflicting conditions: Card Type/Bank Name conditions require Card payment method.'
-        };
-      } else if (!paymentMethodCondition) {
-        return {
-          type: 'warning',
-          message: 'Card Type/Bank Name conditions will only apply when customers pay with cards.'
-        };
-      } else if (paymentMethodCondition.value === 'card') {
-        return {
-          type: 'info',
-          message: 'Great! Card-specific conditions are properly configured with Card payment method.'
-        };
-      }
-    }
-    return null;
-  };
-
-  const cardConditionWarning = getCardConditionWarning();
 
   return (
     <div className="modal-overlay">
@@ -374,7 +334,7 @@ export function DiscountModal({ isOpen, onClose, discount }: DiscountModalProps)
                       type="checkbox"
                       checked={freeGiftProducts.includes(product.id)}
                       onChange={() => toggleProduct(product.id)}
-                      className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                      className="rounded border-gray-300 text-amber-600 focus:ring-amber-500"
                     />
                     <div className="flex-1 min-w-0">
                       <span className="text-sm font-medium text-gray-900 truncate block">{product.name}</span>
@@ -426,30 +386,11 @@ export function DiscountModal({ isOpen, onClose, discount }: DiscountModalProps)
               </button>
             </div>
 
-            {/* Card Condition Warning/Info */}
-            {(() => {
-              const warning = getCardConditionWarning();
-              if (!warning) return null;
-              
-              const bgColor = warning.type === 'error' ? 'bg-red-50 border-red-200' : 
-                             warning.type === 'warning' ? 'bg-yellow-50 border-yellow-200' : 
-                             'bg-blue-50 border-blue-200';
-              const textColor = warning.type === 'error' ? 'text-red-700' : 
-                               warning.type === 'warning' ? 'text-yellow-700' : 
-                               'text-blue-700';
-              const icon = warning.type === 'error' ? '⚠️' : 
-                          warning.type === 'warning' ? '⚡' : 
-                          '💡';
-              
-              return (
-                <div className={`p-3 rounded-xl border ${bgColor} mb-4`}>
-                  <div className={`text-sm ${textColor} flex items-center space-x-2`}>
-                    <span>{icon}</span>
-                    <span>{warning.message}</span>
-                  </div>
-                </div>
-              );
-            })()}
+            {conditions.some(condition => condition.type === 'card_type' || condition.type === 'bank_name') && (
+              <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+                This discount has an old card-specific condition. Remove it before saving; current payments are M-Pesa, cash, or bank.
+              </div>
+            )}
 
             {conditions.length > 0 && (
               <div className="space-y-4 max-h-64 overflow-y-auto">
@@ -462,15 +403,16 @@ export function DiscountModal({ isOpen, onClose, discount }: DiscountModalProps)
                         </label>
                         <select
                           value={condition.type}
-                          onChange={(e) => updateCondition(index, 'type', e.target.value)}
+                          onChange={(e) => updateCondition(index, 'type', e.target.value as DiscountCondition['type'])}
                           className="select"
                         >
                           <option value="min_amount">Minimum Amount</option>
                           <option value="specific_products">Specific Products</option>
                           <option value="payment_method">Payment Method</option>
                           <option value="customer_tier">Customer Tier</option>
-                          <option value="card_type">Card Type (Card Payments)</option>
-                          <option value="bank_name">Bank Name (Card Payments)</option>
+                          {(discount && (condition.type === 'card_type' || condition.type === 'bank_name')) && (
+                            <option value={condition.type}>Unsupported legacy card condition</option>
+                          )}
                         </select>
                       </div>
 
@@ -486,7 +428,7 @@ export function DiscountModal({ isOpen, onClose, discount }: DiscountModalProps)
                               </label>
                               <select
                                 multiple
-                                value={Array.isArray(condition.value) ? condition.value : []}
+                                value={Array.isArray(condition.value) ? condition.value.filter((productId): productId is string => typeof productId === 'string') : []}
                                 onChange={(e) => {
                                   const selectedOptions = Array.from(e.target.selectedOptions, option => option.value);
                                   updateCondition(index, 'value', selectedOptions);
@@ -514,11 +456,11 @@ export function DiscountModal({ isOpen, onClose, discount }: DiscountModalProps)
                                 placeholder="1"
                               />
                             </div>
-                            <p className="text-xs text-blue-600 mt-2">
+                            <p className="text-xs text-amber-600 mt-2">
                               💡 Customer must purchase at least {condition.minQuantity || 1} of any selected product(s)
-                              {condition.value && Array.isArray(condition.value) && condition.value.length > 0 && (
+                              {Array.isArray(condition.value) && condition.value.length > 0 && (
                                 <span className="block mt-1 text-gray-600">
-                                  Example: Buy {condition.minQuantity || 1} or more from: {condition.value.map((productId: string) => {
+                                  Example: Buy {condition.minQuantity || 1} or more from: {condition.value.filter((productId): productId is string => typeof productId === 'string').map(productId => {
                                     const product = state.products.find(p => p.id === productId);
                                     return product?.name;
                                   }).filter(Boolean).join(', ')}
@@ -528,19 +470,18 @@ export function DiscountModal({ isOpen, onClose, discount }: DiscountModalProps)
                           </div>
                         ) : condition.type === 'payment_method' ? (
                           <select
-                            value={condition.value}
+                            value={conditionInputValue(condition.value)}
                             onChange={(e) => updateCondition(index, 'value', e.target.value)}
                             className="select"
                           >
                             <option value="">Select Payment Method</option>
+                            <option value="mpesa">M-Pesa</option>
                             <option value="cash">Cash</option>
-                            <option value="card">Card</option>
-                            <option value="digital">Digital</option>
-                            <option value="credit">Credit</option>
+                            <option value="bank">Bank</option>
                           </select>
                         ) : condition.type === 'customer_tier' ? (
                           <select
-                            value={condition.value}
+                            value={conditionInputValue(condition.value)}
                             onChange={(e) => updateCondition(index, 'value', e.target.value)}
                             className="select"
                           >
@@ -553,7 +494,7 @@ export function DiscountModal({ isOpen, onClose, discount }: DiscountModalProps)
                         ) : condition.type === 'card_type' ? (
                           <div>
                             <select
-                              value={condition.value}
+                              value={conditionInputValue(condition.value)}
                               onChange={(e) => updateCondition(index, 'value', e.target.value)}
                               className="select"
                             >
@@ -563,49 +504,25 @@ export function DiscountModal({ isOpen, onClose, discount }: DiscountModalProps)
                               <option value="amex">American Express</option>
                               <option value="discover">Discover</option>
                             </select>
-                            <p className="text-xs text-blue-600 mt-1">
-                              💡 This condition only applies when payment method is 'Card'
-                            </p>
+                            <p className="text-xs text-amber-600 mt-1">This old card condition must be removed or replaced.</p>
                           </div>
                         ) : condition.type === 'bank_name' ? (
                           <div>
-                            <select
-                              value={condition.value}
+                            <input
+                              type="text"
+                              value={conditionInputValue(condition.value)}
                               onChange={(e) => updateCondition(index, 'value', e.target.value)}
-                              className="select"
-                            >
-                              <option value="">Select Bank</option>
-                              <option value="Bank of Ceylon">Bank of Ceylon</option>
-                              <option value="People's Bank">People's Bank</option>
-                              <option value="Commercial Bank of Ceylon PLC">Commercial Bank of Ceylon PLC</option>
-                              <option value="Hatton National Bank PLC">Hatton National Bank PLC</option>
-                              <option value="Sampath Bank PLC">Sampath Bank PLC</option>
-                              <option value="Nations Trust Bank PLC">Nations Trust Bank PLC</option>
-                              <option value="DFCC Bank PLC">DFCC Bank PLC</option>
-                              <option value="Pan Asia Banking Corporation PLC">Pan Asia Banking Corporation PLC</option>
-                              <option value="Seylan Bank PLC">Seylan Bank PLC</option>
-                              <option value="Union Bank of Colombo PLC">Union Bank of Colombo PLC</option>
-                              <option value="National Development Bank PLC">National Development Bank PLC</option>
-                              <option value="Regional Development Bank">Regional Development Bank</option>
-                              <option value="Sanasa Development Bank PLC">Sanasa Development Bank PLC</option>
-                              <option value="HDFC Bank">HDFC Bank</option>
-                              <option value="Standard Chartered Bank">Standard Chartered Bank</option>
-                              <option value="Citibank N.A.">Citibank N.A.</option>
-                              <option value="MCB Bank Limited">MCB Bank Limited</option>
-                              <option value="Habib Bank Limited">Habib Bank Limited</option>
-                              <option value="Deutsche Bank AG">Deutsche Bank AG</option>
-                              <option value="ICBC">ICBC</option>
-                            </select>
-                            <p className="text-xs text-blue-600 mt-1">
-                              💡 This condition only applies when payment method is 'Card'
-                            </p>
+                              className="input"
+                              placeholder="Enter bank or card provider"
+                            />
+                            <p className="text-xs text-amber-600 mt-1">This old card condition must be removed or replaced.</p>
                           </div>
                         ) : (
                           <input
                             type={condition.type === 'min_amount' ? 'number' : 'text'}
                             step={condition.type === 'min_amount' ? '0.01' : undefined}
                             min={condition.type === 'min_amount' ? '0' : undefined}
-                            value={condition.value}
+                            value={conditionInputValue(condition.value)}
                             onChange={(e) => updateCondition(index, 'value', e.target.value)}
                             className="input"
                             placeholder="Enter value"
@@ -672,7 +589,7 @@ export function DiscountModal({ isOpen, onClose, discount }: DiscountModalProps)
                 name="active"
                 checked={formData.active}
                 onChange={handleChange}
-                className="rounded border-gray-300 text-blue-600 focus:ring-blue-500 h-5 w-5"
+                className="rounded border-gray-300 text-amber-600 focus:ring-amber-500 h-5 w-5"
               />
               <div>
                 <span className="text-sm font-medium text-gray-700">Active</span>
@@ -681,14 +598,6 @@ export function DiscountModal({ isOpen, onClose, discount }: DiscountModalProps)
             </label>
           </div>
 
-          {/* Card Condition Warning */}
-          {cardConditionWarning && (
-            <div className={`p-4 rounded-lg ${cardConditionWarning.type === 'error' ? 'bg-red-50 border-red-400' : 'bg-yellow-50 border-yellow-400'} border`}>
-              <p className="text-sm font-medium text-gray-900">
-                {cardConditionWarning.message}
-              </p>
-            </div>
-          )}
         </div>
 
         <div className="modal-footer">

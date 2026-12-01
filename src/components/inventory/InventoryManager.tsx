@@ -1,12 +1,12 @@
-import React, { useState } from 'react';
-import { Plus, Search, Edit, Trash2, Package, AlertTriangle, TrendingUp, TrendingDown, Filter } from 'lucide-react';
+import { useState } from 'react';
+import { Plus, Search, Edit, Trash2, Package, AlertTriangle, TrendingUp, TrendingDown } from 'lucide-react';
 import { Product } from '../../types';
 import { useApp } from '../../context/SupabaseAppContext';
 import { ProductModal } from './ProductModal';
 import { swalConfig } from '../../lib/sweetAlert';
 
 export function InventoryManager() {
-  const { state } = useApp();
+  const { state, dispatch } = useApp();
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [showProductModal, setShowProductModal] = useState(false);
@@ -52,9 +52,9 @@ export function InventoryManager() {
       }
     });
 
-  const lowStockProducts = state.products.filter((p: Product) => p.trackInventory && p.stock <= p.minStock);
+  const lowStockProducts = state.products.filter((p: Product) => p.trackInventory !== false && p.stock <= p.minStock);
   const totalValue = state.products.reduce((sum: number, p: Product) => sum + (p.stock * p.cost), 0);
-  const outOfStockProducts = state.products.filter((p: Product) => p.trackInventory && p.stock === 0);
+  const outOfStockProducts = state.products.filter((p: Product) => p.trackInventory !== false && p.stock === 0);
 
   const handleEditProduct = (product: Product) => {
     setEditingProduct(product);
@@ -68,8 +68,7 @@ export function InventoryManager() {
         swalConfig.loading('Deleting product...');
         const { productsService } = await import('../../lib/services');
         await productsService.delete(productId);
-        // Re-fetch products or update state
-        window.location.reload(); // Simple approach for now
+        dispatch({ type: 'DELETE_PRODUCT', payload: productId });
         swalConfig.success('Product deleted successfully!');
       } catch (error) {
         console.error('Error deleting product:', error);
@@ -103,10 +102,10 @@ export function InventoryManager() {
 
       {/* Stats Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 lg:gap-6">
-        <div className="stat-card bg-gradient-to-br from-blue-500 to-blue-600">
+        <div className="stat-card bg-gradient-to-br from-amber-500 to-amber-600">
           <div className="flex items-center justify-between relative z-10">
             <div>
-              <p className="text-blue-100 text-sm font-medium">Total Products</p>
+              <p className="text-amber-100 text-sm font-medium">Total Products</p>
               <p className="text-2xl lg:text-3xl font-bold">{state.products.length}</p>
             </div>
             <div className="bg-white/20 p-3 rounded-2xl">
@@ -131,7 +130,7 @@ export function InventoryManager() {
           <div className="flex items-center justify-between relative z-10">
             <div>
               <p className="text-green-100 text-sm font-medium">Inventory Value</p>
-              <p className="text-xl lg:text-2xl font-bold">$ {totalValue.toFixed(2)}</p>
+              <p className="text-xl lg:text-2xl font-bold">{state.settings.currency} {totalValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
             </div>
             <div className="bg-white/20 p-3 rounded-2xl">
               <TrendingUp className="h-6 w-6 lg:h-8 lg:w-8" />
@@ -214,9 +213,18 @@ export function InventoryManager() {
               </tr>
             </thead>
             <tbody className="bg-white divide-y divide-gray-200">
+              {filteredProducts.length === 0 && (
+                <tr>
+                  <td colSpan={8} className="px-6 py-14 text-center">
+                    <Package className="mx-auto h-10 w-10 text-gray-300" />
+                    <p className="mt-3 font-semibold text-gray-700">No products found</p>
+                    <p className="mt-1 text-sm text-gray-500">Try a different search or category.</p>
+                  </td>
+                </tr>
+              )}
               {filteredProducts.map((product) => {
-                const isLowStock = product.trackInventory && product.stock <= product.minStock;
-                const isOutOfStock = product.trackInventory && product.stock === 0;
+                const isLowStock = product.trackInventory !== false && product.stock <= product.minStock;
+                const isOutOfStock = product.trackInventory !== false && product.stock === 0;
                 
                 return (
                   <tr key={product.id} className="table-row">
@@ -236,10 +244,10 @@ export function InventoryManager() {
                       <span className="badge badge-info">{product.category}</span>
                     </td>
                     <td className="table-cell font-semibold">
-                      $ {product.price.toFixed(2)}
+                      {state.settings.currency} {product.price.toFixed(2)}
                     </td>
                     <td className="table-cell text-gray-600">
-                      $ {product.cost.toFixed(2)}
+                      {state.settings.currency} {product.cost.toFixed(2)}
                     </td>
                     <td className="table-cell">
                       <div className="flex items-center space-x-2">
@@ -255,26 +263,30 @@ export function InventoryManager() {
                     </td>
                     <td className="table-cell">
                       <span className={`badge ${
-                        isOutOfStock
+                        !product.active
+                          ? 'bg-gray-100 text-gray-700'
+                          : isOutOfStock
                           ? 'badge-danger'
                           : isLowStock
                           ? 'badge-warning'
                           : 'badge-success'
                       }`}>
-                        {isOutOfStock ? 'Out of Stock' : isLowStock ? 'Low Stock' : 'In Stock'}
+                        {!product.active ? 'Inactive' : isOutOfStock ? 'Out of Stock' : isLowStock ? 'Low Stock' : product.trackInventory === false ? 'Not Tracked' : 'In Stock'}
                       </span>
                     </td>
                     <td className="table-cell text-right">
                       <div className="flex items-center justify-end space-x-2">
                         <button
                           onClick={() => handleEditProduct(product)}
-                          className="text-blue-600 hover:text-blue-900 p-2 rounded-lg hover:bg-blue-50 transition-colors"
+                          className="text-amber-600 hover:text-amber-900 p-2 rounded-lg hover:bg-amber-50 transition-colors"
+                          aria-label={`Edit ${product.name}`}
                         >
                           <Edit className="h-4 w-4" />
                         </button>
                         <button
                           onClick={() => handleDeleteProduct(product.id)}
                           className="text-red-600 hover:text-red-900 p-2 rounded-lg hover:bg-red-50 transition-colors"
+                          aria-label={`Delete ${product.name}`}
                         >
                           <Trash2 className="h-4 w-4" />
                         </button>

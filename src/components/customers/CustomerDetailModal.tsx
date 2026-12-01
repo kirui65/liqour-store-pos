@@ -1,8 +1,9 @@
-import React, { useState, useMemo } from 'react';
+import { useState, useMemo } from 'react';
 import { X, User, Mail, Phone, MapPin, CreditCard, Calendar, ShoppingBag, Receipt } from 'lucide-react';
-import { Customer, Sale } from '../../types';
+import { Customer } from '../../types';
 import { useApp } from '../../context/SupabaseAppContext';
 import { format } from 'date-fns';
+import { formatPaymentMethod } from '../../lib/paymentMethods';
 
 interface CustomerDetailModalProps {
   customer: Customer;
@@ -30,7 +31,7 @@ export function CustomerDetailModal({ customer, onClose }: CustomerDetailModalPr
       case 'completed': return 'bg-green-100 text-green-800';
       case 'pending': return 'bg-yellow-100 text-yellow-800';
       case 'refunded': return 'bg-red-100 text-red-800';
-      case 'credit': return 'bg-blue-100 text-blue-800';
+      case 'credit': return 'bg-amber-100 text-amber-800';
       default: return 'bg-gray-100 text-gray-800';
     }
   };
@@ -39,7 +40,7 @@ export function CustomerDetailModal({ customer, onClose }: CustomerDetailModalPr
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
       <div className="bg-white rounded-3xl shadow-2xl max-w-4xl w-full max-h-[90vh] overflow-hidden">
         {/* Header */}
-        <div className="bg-gradient-to-r from-blue-600 to-indigo-600 text-white p-8">
+        <div className="bg-gradient-to-r from-rose-900 to-amber-600 text-white p-8">
           <div className="flex items-center justify-between">
             <div className="flex items-center space-x-4">
               <div className="h-16 w-16 bg-white/20 rounded-2xl flex items-center justify-center">
@@ -47,7 +48,7 @@ export function CustomerDetailModal({ customer, onClose }: CustomerDetailModalPr
               </div>
               <div>
                 <h2 className="text-2xl font-bold">{customer.name}</h2>
-                <p className="text-blue-100">Customer ID: {customer.id}</p>
+                <p className="text-amber-100">Customer ID: {customer.id}</p>
               </div>
             </div>
             <button
@@ -69,7 +70,7 @@ export function CustomerDetailModal({ customer, onClose }: CustomerDetailModalPr
                 onClick={() => setActiveTab(tab.id as 'details' | 'transactions')}
                 className={`flex items-center space-x-2 px-6 py-3 rounded-xl font-medium transition-all ${
                   activeTab === tab.id
-                    ? 'bg-white text-blue-600 shadow-lg'
+                    ? 'bg-white text-amber-600 shadow-lg'
                     : 'text-white/80 hover:text-white hover:bg-white/10'
                 }`}
               >
@@ -96,13 +97,13 @@ export function CustomerDetailModal({ customer, onClose }: CustomerDetailModalPr
                   </div>
                 </div>
 
-                <div className="bg-gradient-to-r from-blue-500 to-blue-600 p-6 rounded-2xl text-white">
+                <div className="bg-gradient-to-r from-amber-500 to-amber-600 p-6 rounded-2xl text-white">
                   <div className="flex items-center justify-between">
                     <div>
-                      <p className="text-blue-100 text-sm font-medium">Transactions</p>
+                      <p className="text-amber-100 text-sm font-medium">Transactions</p>
                       <p className="text-2xl font-bold">{totalTransactions}</p>
                     </div>
-                    <Receipt className="h-8 w-8 text-blue-200" />
+                    <Receipt className="h-8 w-8 text-amber-200" />
                   </div>
                 </div>
 
@@ -163,7 +164,7 @@ export function CustomerDetailModal({ customer, onClose }: CustomerDetailModalPr
                       <CreditCard className="h-5 w-5 text-gray-400" />
                       <div>
                         <p className="text-sm font-medium text-gray-600">Price Tier</p>
-                        <span className="inline-flex px-3 py-1 text-sm font-semibold rounded-full bg-blue-100 text-blue-800">
+                        <span className="inline-flex px-3 py-1 text-sm font-semibold rounded-full bg-amber-100 text-amber-800">
                           {customer.priceTier}
                         </span>
                       </div>
@@ -192,7 +193,7 @@ export function CustomerDetailModal({ customer, onClose }: CustomerDetailModalPr
               </div>
 
               {/* Credit Information */}
-              <div className="bg-gradient-to-r from-blue-50 to-indigo-50 rounded-2xl p-6 border border-blue-200">
+              <div className="bg-gradient-to-r from-amber-50 to-orange-50 rounded-2xl p-6 border border-amber-200">
                 <h3 className="text-lg font-bold text-gray-900 mb-4">Credit Information</h3>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                   <div>
@@ -210,7 +211,7 @@ export function CustomerDetailModal({ customer, onClose }: CustomerDetailModalPr
                 </div>
                 <div className="mt-4">
                   <div className="bg-white rounded-xl p-2">
-                    <div className="bg-blue-500 h-3 rounded-lg" style={{ width: `${(customer.creditUsed / customer.creditLimit) * 100}%` }}></div>
+                    <div className="bg-amber-500 h-3 rounded-lg" style={{ width: `${(customer.creditUsed / customer.creditLimit) * 100}%` }}></div>
                   </div>
                   <p className="text-xs text-gray-600 mt-2">
                     {((customer.creditUsed / customer.creditLimit) * 100).toFixed(1)}% of credit limit used
@@ -260,7 +261,7 @@ export function CustomerDetailModal({ customer, onClose }: CustomerDetailModalPr
                         </div>
                         <div>
                           <p className="text-gray-600">Payment Method</p>
-                          <p className="font-medium capitalize">{transaction.paymentMethod}</p>
+                          <p className="font-medium">{formatPaymentMethod(transaction.paymentMethod)}</p>
                         </div>
                         <div>
                           <p className="text-gray-600">Cashier</p>

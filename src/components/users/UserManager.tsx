@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Plus, Search, Edit, Trash2, UserCheck, UserX, Crown, Shield, User } from 'lucide-react';
+import { useState } from 'react';
+import { Plus, Search, Edit, UserCheck, Crown, Shield, User } from 'lucide-react';
 import { User as UserType } from '../../types';
 import { useApp } from '../../context/SupabaseAppContext';
 import { usersService } from '../../lib/services';
@@ -8,14 +8,22 @@ import { swalConfig } from '../../lib/sweetAlert';
 
 export function UserManager() {
   const { state, dispatch } = useApp();
+  const callerRole = state.currentUser?.role || 'cashier';
+  const isManager = callerRole === 'manager';
+  const isAdmin = callerRole === 'admin';
   const [searchTerm, setSearchTerm] = useState('');
   const [showUserModal, setShowUserModal] = useState(false);
   const [editingUser, setEditingUser] = useState<UserType | null>(null);
   const [loading, setLoading] = useState(false);
 
-  const filteredUsers = state.users.filter(user =>
+  const visibleUsers = state.users.filter(user =>
+    (isManager && (user.role === 'admin' || user.role === 'cashier')) ||
+    (isAdmin && user.role === 'cashier')
+  );
+  const filteredUsers = visibleUsers.filter(user =>
     user.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
     user.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
+    (user.phone || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
     user.username.toLowerCase().includes(searchTerm.toLowerCase())
   );
 
@@ -24,51 +32,39 @@ export function UserManager() {
     setShowUserModal(true);
   };
 
-  const handleDeleteUser = async (userId: string) => {
-    if (userId === state.currentUser?.id) {
-      swalConfig.warning('You cannot delete your own account');
-      return;
-    }
-
-    const result = await swalConfig.deleteConfirm('user');
-    if (result.isConfirmed) {
-      setLoading(true);
-      swalConfig.loading('Deleting user...');
-      try {
-        await usersService.delete(userId);
-        dispatch({ type: 'SET_USERS', payload: state.users.filter(u => u.id !== userId) });
-        swalConfig.success('User deleted successfully!');
-      } catch (error: any) {
-        swalConfig.error(`Error deleting user: ${error.message}`);
-      } finally {
-        setLoading(false);
-        swalConfig.close();
-      }
-    }
-  };
-
   const handleAddUser = () => {
     setEditingUser(null);
     setShowUserModal(true);
   };
 
   const toggleUserStatus = async (user: UserType) => {
-    if (user.id === state.currentUser?.id) {
-      swalConfig.warning('You cannot deactivate your own account');
+    const canManageTarget = (isManager && (user.role === 'admin' || user.role === 'cashier')) ||
+      (isAdmin && user.role === 'cashier');
+    if (!canManageTarget || user.id === state.currentUser?.id) {
+      swalConfig.warning('You can only change the status of permitted staff accounts.');
       return;
+    }
+
+    if (user.active) {
+      const confirmation = await swalConfig.confirm(
+        'Deactivate this account?',
+        `${user.name} will lose access, while their sales and shift history stay attached to the account.`,
+        'Deactivate account'
+      );
+      if (!confirmation.isConfirmed) return;
     }
 
     setLoading(true);
     swalConfig.loading(`${user.active ? 'Deactivating' : 'Activating'} user...`);
     try {
-      const updatedUser = await usersService.update(user.id, { active: !user.active });
+      const updatedUser = await usersService.update(user.id, { ...user, active: !user.active });
       dispatch({ 
         type: 'SET_USERS', 
         payload: state.users.map(u => u.id === user.id ? updatedUser : u)
       });
       swalConfig.success(`User ${user.active ? 'deactivated' : 'activated'} successfully!`);
-    } catch (error: any) {
-      swalConfig.error(`Error updating user: ${error.message}`);
+    } catch (error) {
+      swalConfig.error(`Error updating user: ${error instanceof Error ? error.message : 'Unknown error'}`);
     } finally {
       setLoading(false);
       swalConfig.close();
@@ -77,9 +73,9 @@ export function UserManager() {
 
   const getRoleIcon = (role: string) => {
     switch (role) {
-      case 'admin':
-        return <Crown className="h-4 w-4" />;
       case 'manager':
+        return <Crown className="h-4 w-4" />;
+      case 'admin':
         return <Shield className="h-4 w-4" />;
       default:
         return <User className="h-4 w-4" />;
@@ -88,27 +84,26 @@ export function UserManager() {
 
   const getRoleColor = (role: string) => {
     switch (role) {
-      case 'admin':
-        return 'badge-warning';
       case 'manager':
+        return 'badge-warning';
+      case 'admin':
         return 'badge-info';
       default:
-        return 'badge-secondary';
+        return 'badge-purple';
     }
   };
 
-  const activeUsers = state.users.filter(u => u.active).length;
-  const adminUsers = state.users.filter(u => u.role === 'admin').length;
-  const managerUsers = state.users.filter(u => u.role === 'manager').length;
-  const cashierUsers = state.users.filter(u => u.role === 'cashier').length;
+  const activeUsers = visibleUsers.filter(u => u.active).length;
+  const adminUsers = visibleUsers.filter(u => u.role === 'admin').length;
+  const inactiveUsers = visibleUsers.length - activeUsers;
 
   return (
     <div className="p-4 lg:p-6 space-y-6 bg-gray-50 min-h-full">
       {/* Header */}
       <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center space-y-4 lg:space-y-0">
         <div>
-          <h1 className="text-2xl lg:text-3xl font-bold text-gray-900">User Management</h1>
-          <p className="text-gray-600 mt-1">Manage system users and their permissions</p>
+          <h1 className="text-2xl lg:text-3xl font-bold text-gray-900">Team accounts</h1>
+          <p className="text-gray-600 mt-1">{isManager ? 'Create and manage admin and cashier accounts in this business.' : 'Create cashier accounts and manage their access in this business.'}</p>
         </div>
         
         <button
@@ -117,17 +112,17 @@ export function UserManager() {
           className="btn btn-primary btn-lg disabled:opacity-50"
         >
           <Plus className="h-5 w-5" />
-          <span>Add User</span>
+          <span>{isManager ? 'Add staff member' : 'Add cashier'}</span>
         </button>
       </div>
 
       {/* Stats Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 lg:gap-6">
-        <div className="stat-card bg-gradient-to-br from-blue-500 to-blue-600">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 lg:gap-6">
+        <div className="stat-card bg-gradient-to-br from-amber-500 to-amber-600">
           <div className="flex items-center justify-between relative z-10">
             <div>
-              <p className="text-blue-100 text-sm font-medium">Total Users</p>
-              <p className="text-2xl lg:text-3xl font-bold text-white">{state.users.length}</p>
+              <p className="text-amber-100 text-sm font-medium">{isManager ? 'Staff accounts' : 'Cashier accounts'}</p>
+              <p className="text-2xl lg:text-3xl font-bold text-white">{visibleUsers.length}</p>
             </div>
             <div className="bg-white/20 p-3 rounded-2xl">
               <User className="h-6 w-6 lg:h-8 lg:w-8 text-white" />
@@ -150,26 +145,15 @@ export function UserManager() {
         <div className="stat-card bg-gradient-to-br from-purple-500 to-purple-600">
           <div className="flex items-center justify-between relative z-10">
             <div>
-              <p className="text-purple-100 text-sm font-medium">Admins</p>
-              <p className="text-2xl lg:text-3xl font-bold text-white">{adminUsers}</p>
+              <p className="text-purple-100 text-sm font-medium">{isManager ? 'Admins' : 'Inactive cashiers'}</p>
+              <p className="text-2xl lg:text-3xl font-bold text-white">{isManager ? adminUsers : inactiveUsers}</p>
             </div>
             <div className="bg-white/20 p-3 rounded-2xl">
-              <Crown className="h-6 w-6 lg:h-8 lg:w-8 text-white" />
+              {isManager ? <Crown className="h-6 w-6 lg:h-8 lg:w-8 text-white" /> : <User className="h-6 w-6 lg:h-8 lg:w-8 text-white" />}
             </div>
           </div>
         </div>
 
-        <div className="stat-card bg-gradient-to-br from-orange-500 to-orange-600">
-          <div className="flex items-center justify-between relative z-10">
-            <div>
-              <p className="text-orange-100 text-sm font-medium">Managers</p>
-              <p className="text-2xl lg:text-3xl font-bold text-white">{managerUsers}</p>
-            </div>
-            <div className="bg-white/20 p-3 rounded-2xl">
-              <Shield className="h-6 w-6 lg:h-8 lg:w-8 text-white" />
-            </div>
-          </div>
-        </div>
       </div>
 
       {/* Controls */}
@@ -183,6 +167,7 @@ export function UserManager() {
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               className="input pl-10"
+              aria-label="Search users by name, username, email, or phone"
             />
           </div>
         </div>
@@ -202,11 +187,20 @@ export function UserManager() {
               </tr>
             </thead>
             <tbody className="bg-white divide-y divide-gray-200">
+              {filteredUsers.length === 0 && (
+                <tr>
+                  <td colSpan={5} className="px-6 py-14 text-center">
+                    <User className="mx-auto h-10 w-10 text-gray-300" />
+                    <p className="mt-3 font-semibold text-gray-700">No users found</p>
+                    <p className="mt-1 text-sm text-gray-500">Try a different search, or add a team member.</p>
+                  </td>
+                </tr>
+              )}
               {filteredUsers.map((user) => (
                 <tr key={user.id} className="table-row">
                   <td className="table-cell">
                     <div className="flex items-center space-x-3">
-                      <div className="h-10 w-10 bg-gradient-to-br from-blue-500 to-purple-600 rounded-full flex items-center justify-center">
+                      <div className="h-10 w-10 bg-gradient-to-br from-amber-500 to-purple-600 rounded-full flex items-center justify-center">
                         {user.avatar ? (
                           <img 
                             src={user.avatar} 
@@ -222,14 +216,14 @@ export function UserManager() {
                       <div>
                         <div className="text-sm font-semibold text-gray-900">{user.name}</div>
                         <div className="text-xs text-gray-500">@{user.username}</div>
-                        <div className="text-xs text-gray-500">{user.email}</div>
+                        <div className="text-xs text-gray-500">{user.phone || user.email || 'No contact set'}</div>
                       </div>
                     </div>
                   </td>
                   <td className="table-cell">
                     <span className={`badge ${getRoleColor(user.role)} flex items-center space-x-1`}>
                       {getRoleIcon(user.role)}
-                      <span className="capitalize">{user.role}</span>
+                      <span>{user.role === 'manager' ? 'Business manager' : user.role === 'admin' ? 'Business admin' : 'Cashier'}</span>
                     </span>
                   </td>
                   <td className="table-cell">
@@ -243,33 +237,32 @@ export function UserManager() {
                     )}
                   </td>
                   <td className="table-cell">
-                    <button
-                      onClick={() => toggleUserStatus(user)}
-                      disabled={loading || user.id === state.currentUser?.id}
-                      className={`badge ${
-                        user.active ? 'badge-success' : 'badge-danger'
-                      } cursor-pointer hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-50`}
-                    >
-                      {user.active ? 'Active' : 'Inactive'}
-                    </button>
+                    {isManager || isAdmin ? (
+                      <button
+                        onClick={() => toggleUserStatus(user)}
+                        disabled={loading || user.id === state.currentUser?.id}
+                        aria-label={`${user.active ? 'Deactivate' : 'Activate'} ${user.name}`}
+                        className={`badge ${user.active ? 'badge-success' : 'badge-danger'} cursor-pointer hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-50`}
+                      >
+                        {user.active ? 'Active' : 'Inactive'}
+                      </button>
+                    ) : (
+                      <span className={`badge ${user.active ? 'badge-success' : 'badge-danger'}`}>
+                        {user.active ? 'Active' : 'Inactive'}
+                      </span>
+                    )}
                   </td>
                   <td className="table-cell text-right">
                     <div className="flex items-center justify-end space-x-2">
-                      <button
+                      {isManager && (user.role === 'admin' || user.role === 'cashier') && (
+                        <button
                         onClick={() => handleEditUser(user)}
                         disabled={loading}
-                        className="text-blue-600 hover:text-blue-900 p-2 rounded-lg hover:bg-blue-50 transition-colors disabled:opacity-50"
+                        className="text-amber-600 hover:text-amber-900 p-2 rounded-lg hover:bg-amber-50 transition-colors disabled:opacity-50"
+                        aria-label={`Edit ${user.name}`}
                       >
                         <Edit className="h-4 w-4" />
                       </button>
-                      {user.id !== state.currentUser?.id && (
-                        <button
-                          onClick={() => handleDeleteUser(user.id)}
-                          disabled={loading}
-                          className="text-red-600 hover:text-red-900 p-2 rounded-lg hover:bg-red-50 transition-colors disabled:opacity-50"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
                       )}
                     </div>
                   </td>
@@ -284,6 +277,7 @@ export function UserManager() {
         isOpen={showUserModal}
         onClose={() => setShowUserModal(false)}
         user={editingUser}
+        callerRole={callerRole}
       />
     </div>
   );

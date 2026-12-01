@@ -9,6 +9,135 @@ export type Json =
 export interface Database {
   public: {
     Tables: {
+      businesses: {
+        Row: {
+          created_at: string
+          id: string
+          name: string
+          slug: string
+          status: string
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          name: string
+          slug: string
+          status?: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          name?: string
+          slug?: string
+          status?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      business_memberships: {
+        Row: {
+          active: boolean
+          business_id: string
+          created_at: string
+          id: string
+          role: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          active?: boolean
+          business_id: string
+          created_at?: string
+          id?: string
+          role: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          active?: boolean
+          business_id?: string
+          created_at?: string
+          id?: string
+          role?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      business_documents: {
+        Row: {
+          business_id: string
+          created_at: string
+          created_by: string
+          currency: string
+          customer_email: string | null
+          customer_id: string | null
+          customer_name: string
+          customer_phone: string | null
+          document_number: string
+          document_type: string
+          due_date: string | null
+          id: string
+          issue_date: string
+          line_items: Json
+          notes: string | null
+          status: string
+          subtotal: number
+          tax_amount: number
+          total: number
+          updated_at: string
+          valid_until: string | null
+        }
+        Insert: {
+          business_id?: string
+          created_at?: string
+          created_by?: string
+          currency?: string
+          customer_email?: string | null
+          customer_id?: string | null
+          customer_name: string
+          customer_phone?: string | null
+          document_number: string
+          document_type: string
+          due_date?: string | null
+          id?: string
+          issue_date?: string
+          line_items: Json
+          notes?: string | null
+          status?: string
+          subtotal: number
+          tax_amount?: number
+          total: number
+          updated_at?: string
+          valid_until?: string | null
+        }
+        Update: {
+          business_id?: string
+          created_at?: string
+          created_by?: string
+          currency?: string
+          customer_email?: string | null
+          customer_id?: string | null
+          customer_name?: string
+          customer_phone?: string | null
+          document_number?: string
+          document_type?: string
+          due_date?: string | null
+          id?: string
+          issue_date?: string
+          line_items?: Json
+          notes?: string | null
+          status?: string
+          subtotal?: number
+          tax_amount?: number
+          total?: number
+          updated_at?: string
+          valid_until?: string | null
+        }
+        Relationships: []
+      }
       app_settings: {
         Row: {
           auto_backup: boolean | null
@@ -242,7 +371,10 @@ export interface Database {
       products: {
         Row: {
           active: boolean | null
+          abv: number | null
+          age_restricted: boolean | null
           barcode: string | null
+          brand: string | null
           category: string
           cost: number | null
           created_at: string | null
@@ -259,11 +391,15 @@ export interface Database {
           taxable: boolean | null
           track_inventory: boolean | null
           unit: string | null
+          volume_ml: number | null
           updated_at: string | null
         }
         Insert: {
           active?: boolean | null
+          abv?: number | null
+          age_restricted?: boolean | null
           barcode?: string | null
+          brand?: string | null
           category: string
           cost?: number | null
           created_at?: string | null
@@ -280,11 +416,15 @@ export interface Database {
           taxable?: boolean | null
           track_inventory?: boolean | null
           unit?: string | null
+          volume_ml?: number | null
           updated_at?: string | null
         }
         Update: {
           active?: boolean | null
+          abv?: number | null
+          age_restricted?: boolean | null
           barcode?: string | null
+          brand?: string | null
           category?: string
           cost?: number | null
           created_at?: string | null
@@ -301,6 +441,7 @@ export interface Database {
           taxable?: boolean | null
           track_inventory?: boolean | null
           unit?: string | null
+          volume_ml?: number | null
           updated_at?: string | null
         }
         Relationships: []
@@ -308,8 +449,10 @@ export interface Database {
       sales: {
         Row: {
           applied_discounts: Json | null
+          age_verified: boolean | null
           card_details: Json | null
           cashier: string | null
+          cashier_id: string | null
           created_at: string | null
           customer_id: string | null
           customer_name: string | null
@@ -322,15 +465,19 @@ export interface Database {
           payment_method: string | null
           receipt_number: string | null
           status: string | null
+          shift_id: string | null
           subtotal: number | null
+          table_name: string | null
           tax_amount: number | null
           total: number | null
           updated_at: string | null
         }
         Insert: {
           applied_discounts?: Json | null
+          age_verified?: boolean | null
           card_details?: Json | null
           cashier?: string | null
+          cashier_id?: string | null
           created_at?: string | null
           customer_id?: string | null
           customer_name?: string | null
@@ -343,15 +490,19 @@ export interface Database {
           payment_method?: string | null
           receipt_number?: string | null
           status?: string | null
+          shift_id?: string | null
           subtotal?: number | null
+          table_name?: string | null
           tax_amount?: number | null
           total?: number | null
           updated_at?: string | null
         }
         Update: {
           applied_discounts?: Json | null
+          age_verified?: boolean | null
           card_details?: Json | null
           cashier?: string | null
+          cashier_id?: string | null
           created_at?: string | null
           customer_id?: string | null
           customer_name?: string | null
@@ -364,7 +515,9 @@ export interface Database {
           payment_method?: string | null
           receipt_number?: string | null
           status?: string | null
+          shift_id?: string | null
           subtotal?: number | null
+          table_name?: string | null
           tax_amount?: number | null
           total?: number | null
           updated_at?: string | null
@@ -375,6 +528,13 @@ export interface Database {
             columns: ["customer_id"]
             isOneToOne: false
             referencedRelation: "customers"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sales_shift_id_fkey"
+            columns: ["shift_id"]
+            isOneToOne: false
+            referencedRelation: "cashier_shifts"
             referencedColumns: ["id"]
           }
         ]
@@ -460,15 +620,328 @@ export interface Database {
         }
         Relationships: []
       }
+      cashier_shifts: {
+        Row: {
+          cashier_name: string
+          cash_in: number
+          cash_out: number
+          cash_sales: number
+          closed_at: string | null
+          closed_by: string | null
+          counted_cash: number | null
+          created_at: string
+          expected_cash: number
+          id: string
+          opened_at: string
+          opening_float: number
+          status: string
+          user_id: string
+          variance: number | null
+        }
+        Insert: {
+          cashier_name: string
+          cash_in?: number
+          cash_out?: number
+          cash_sales?: number
+          closed_at?: string | null
+          closed_by?: string | null
+          counted_cash?: number | null
+          created_at?: string
+          expected_cash?: number
+          id?: string
+          opened_at?: string
+          opening_float?: number
+          status?: string
+          user_id: string
+          variance?: number | null
+        }
+        Update: {
+          cashier_name?: string
+          cash_in?: number
+          cash_out?: number
+          cash_sales?: number
+          closed_at?: string | null
+          closed_by?: string | null
+          counted_cash?: number | null
+          created_at?: string
+          expected_cash?: number
+          id?: string
+          opened_at?: string
+          opening_float?: number
+          status?: string
+          user_id?: string
+          variance?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "cashier_shifts_closed_by_fkey"
+            columns: ["closed_by"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "cashier_shifts_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          }
+        ]
+      }
+      shift_cash_movements: {
+        Row: {
+          amount: number
+          created_at: string
+          id: string
+          movement_type: string
+          reason: string
+          shift_id: string
+          user_id: string
+        }
+        Insert: {
+          amount: number
+          created_at?: string
+          id?: string
+          movement_type: string
+          reason: string
+          shift_id: string
+          user_id: string
+        }
+        Update: {
+          amount?: number
+          created_at?: string
+          id?: string
+          movement_type?: string
+          reason?: string
+          shift_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "shift_cash_movements_shift_id_fkey"
+            columns: ["shift_id"]
+            isOneToOne: false
+            referencedRelation: "cashier_shifts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "shift_cash_movements_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          }
+        ]
+      }
+      purchase_orders: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          id: string
+          notes: string | null
+          order_number: string
+          received_at: string | null
+          status: string
+          supplier_id: string
+          total_cost: number
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          notes?: string | null
+          order_number?: string
+          received_at?: string | null
+          status?: string
+          supplier_id: string
+          total_cost?: number
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          notes?: string | null
+          order_number?: string
+          received_at?: string | null
+          status?: string
+          supplier_id?: string
+          total_cost?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "purchase_orders_supplier_id_fkey"
+            columns: ["supplier_id"]
+            isOneToOne: false
+            referencedRelation: "suppliers"
+            referencedColumns: ["id"]
+          }
+        ]
+      }
+      purchase_order_items: {
+        Row: {
+          created_at: string
+          id: string
+          line_total: number
+          product_id: string
+          purchase_order_id: string
+          quantity: number
+          unit_cost: number
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          line_total: number
+          product_id: string
+          purchase_order_id: string
+          quantity: number
+          unit_cost: number
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          line_total?: number
+          product_id?: string
+          purchase_order_id?: string
+          quantity?: number
+          unit_cost?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "purchase_order_items_product_id_fkey"
+            columns: ["product_id"]
+            isOneToOne: false
+            referencedRelation: "products"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "purchase_order_items_purchase_order_id_fkey"
+            columns: ["purchase_order_id"]
+            isOneToOne: false
+            referencedRelation: "purchase_orders"
+            referencedColumns: ["id"]
+          }
+        ]
+      }
+      inventory_movements: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          id: string
+          movement_type: string
+          notes: string | null
+          product_id: string
+          purchase_order_id: string | null
+          quantity_delta: number
+          unit_cost: number | null
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          movement_type: string
+          notes?: string | null
+          product_id: string
+          purchase_order_id?: string | null
+          quantity_delta: number
+          unit_cost?: number | null
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          movement_type?: string
+          notes?: string | null
+          product_id?: string
+          purchase_order_id?: string | null
+          quantity_delta?: number
+          unit_cost?: number | null
+        }
+        Relationships: []
+      }
+      stock_incidents: {
+        Row: {
+          batch_id: string | null
+          batch_number: string | null
+          business_id: string
+          cost_price: number
+          created_at: string
+          id: string
+          inventory_movement_id: string | null
+          notes: string | null
+          product_id: string
+          product_name: string
+          product_sku: string
+          quantity: number
+          reason: string
+          reported_by: string
+          reported_by_name: string
+          review_note: string | null
+          reviewed_at: string | null
+          reviewed_by: string | null
+          status: string
+          unit: string
+          updated_at: string
+        }
+        Insert: {
+          batch_id?: string | null
+          batch_number?: string | null
+          business_id?: string
+          cost_price?: number
+          created_at?: string
+          id?: string
+          inventory_movement_id?: string | null
+          notes?: string | null
+          product_id: string
+          product_name?: string
+          product_sku?: string
+          quantity: number
+          reason: string
+          reported_by?: string
+          reported_by_name?: string
+          review_note?: string | null
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          status?: string
+          unit?: string
+          updated_at?: string
+        }
+        Update: {
+          batch_id?: string | null
+          batch_number?: string | null
+          business_id?: string
+          cost_price?: number
+          created_at?: string
+          id?: string
+          inventory_movement_id?: string | null
+          notes?: string | null
+          product_id?: string
+          product_name?: string
+          product_sku?: string
+          quantity?: number
+          reason?: string
+          reported_by?: string
+          reported_by_name?: string
+          review_note?: string | null
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          status?: string
+          unit?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
       users: {
         Row: {
           active: boolean | null
           avatar: string | null
           created_at: string | null
-          email: string
+          email: string | null
           id: string
+          is_platform_owner: boolean
           last_login: string | null
           name: string
+          phone: string | null
           permissions: string[] | null
           role: string | null
           updated_at: string | null
@@ -478,10 +951,12 @@ export interface Database {
           active?: boolean | null
           avatar?: string | null
           created_at?: string | null
-          email: string
+          email?: string | null
           id: string
+          is_platform_owner?: boolean
           last_login?: string | null
           name: string
+          phone?: string | null
           permissions?: string[] | null
           role?: string | null
           updated_at?: string | null
@@ -491,10 +966,12 @@ export interface Database {
           active?: boolean | null
           avatar?: string | null
           created_at?: string | null
-          email?: string
+          email?: string | null
           id?: string
+          is_platform_owner?: boolean
           last_login?: string | null
           name?: string
+          phone?: string | null
           permissions?: string[] | null
           role?: string | null
           updated_at?: string | null
@@ -515,7 +992,54 @@ export interface Database {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      generate_invoice_number: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
+      generate_business_document_number: {
+        Args: { p_document_type: string }
+        Returns: string
+      }
+      close_cashier_shift: {
+        Args: { p_counted_cash: number; p_shift_id: string }
+        Returns: undefined
+      }
+      spotcheck_start: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
+      spotcheck_get_today: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
+      spotcheck_submit: {
+        Args: { p_counts: Json; p_spotcheck_id: string }
+        Returns: Json
+      }
+      spotcheck_reconcile_receipt: {
+        Args: { p_receipt_number: string; p_spotcheck_id: string }
+        Returns: Json
+      }
+      spotcheck_list: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
+      spotcheck_approve_excess: {
+        Args: { p_spotcheck_id: string }
+        Returns: Json
+      }
+      spotcheck_reset: {
+        Args: { p_spotcheck_id: string }
+        Returns: Json
+      }
+      receive_purchase_order: {
+        Args: { p_order_id: string }
+        Returns: undefined
+      }
+      resolve_stock_incident: {
+        Args: { p_approve: boolean; p_incident_id: string; p_review_note?: string | null }
+        Returns: Json
+      }
     }
     Enums: {
       [_ in never]: never

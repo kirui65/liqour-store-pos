@@ -89,7 +89,7 @@ export function LogoUpload({ currentLogo, onLogoChange, disabled = false }: Logo
             disabled 
               ? 'border-gray-200 bg-gray-100 cursor-not-allowed' 
               : dragOver
-              ? 'border-blue-400 bg-blue-50 cursor-pointer'
+              ? 'border-amber-400 bg-amber-50 cursor-pointer'
               : 'border-gray-300 hover:border-gray-400 cursor-pointer'
           }`}
           onDrop={handleDrop}

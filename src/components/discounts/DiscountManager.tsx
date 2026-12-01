@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Plus, Search, Edit, Trash2, Percent, Gift, Calendar, Users } from 'lucide-react';
+import { useState } from 'react';
+import { Plus, Search, Edit, Trash2, Percent, Gift } from 'lucide-react';
 import { Discount } from '../../types';
 import { useApp } from '../../context/SupabaseAppContext';
 import { DiscountModal } from './DiscountModal';
@@ -75,7 +75,7 @@ export function DiscountManager() {
   const getDiscountTypeColor = (type: string) => {
     switch (type) {
       case 'percentage':
-        return 'bg-blue-100 text-blue-800';
+        return 'bg-amber-100 text-amber-800';
       case 'fixed':
         return 'bg-green-100 text-green-800';
       case 'free_gift':
@@ -105,10 +105,10 @@ export function DiscountManager() {
 
       {/* Stats Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 lg:gap-6">
-        <div className="stat-card bg-gradient-to-br from-blue-500 to-blue-600">
+        <div className="stat-card bg-gradient-to-br from-amber-500 to-amber-600">
           <div className="flex items-center justify-between relative z-10">
             <div>
-              <p className="text-blue-100 text-sm font-medium">Total Discounts</p>
+              <p className="text-amber-100 text-sm font-medium">Total Discounts</p>
               <p className="text-2xl lg:text-3xl font-bold">{state.discounts.length}</p>
             </div>
             <div className="bg-white/20 p-3 rounded-2xl">
@@ -171,6 +171,7 @@ export function DiscountManager() {
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               className="input pl-10"
+              aria-label="Search discounts by name or description"
             />
           </div>
         </div>
@@ -192,6 +193,15 @@ export function DiscountManager() {
               </tr>
             </thead>
             <tbody className="bg-white divide-y divide-gray-200">
+              {filteredDiscounts.length === 0 && (
+                <tr>
+                  <td colSpan={7} className="px-6 py-14 text-center">
+                    <Percent className="mx-auto h-10 w-10 text-gray-300" />
+                    <p className="mt-3 font-semibold text-gray-700">No discounts found</p>
+                    <p className="mt-1 text-sm text-gray-500">Try another search, or create a discount offer.</p>
+                  </td>
+                </tr>
+              )}
               {filteredDiscounts.map((discount) => (
                 <tr key={discount.id} className="table-row">
                   <td className="table-cell">
@@ -225,6 +235,7 @@ export function DiscountManager() {
                   <td className="table-cell">
                     <button
                       onClick={() => toggleDiscountStatus(discount)}
+                      aria-label={`${discount.active ? 'Deactivate' : 'Activate'} ${discount.name}`}
                       className={`badge ${
                         discount.active ? 'badge-success' : 'badge-danger'
                       } cursor-pointer hover:opacity-80`}
@@ -236,13 +247,15 @@ export function DiscountManager() {
                     <div className="flex items-center justify-end space-x-2">
                       <button
                         onClick={() => handleEditDiscount(discount)}
-                        className="text-blue-600 hover:text-blue-900 p-2 rounded-lg hover:bg-blue-50 transition-colors"
+                        className="text-amber-600 hover:text-amber-900 p-2 rounded-lg hover:bg-amber-50 transition-colors"
+                        aria-label={`Edit ${discount.name}`}
                       >
                         <Edit className="h-4 w-4" />
                       </button>
                       <button
                         onClick={() => handleDeleteDiscount(discount.id)}
                         className="text-red-600 hover:text-red-900 p-2 rounded-lg hover:bg-red-50 transition-colors"
+                        aria-label={`Delete ${discount.name}`}
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>

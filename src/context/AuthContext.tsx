@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useEffect, useState } from 'react'
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react'
+import Swal from 'sweetalert2'
 import { User as SupabaseUser, Session } from '@supabase/supabase-js'
 import { supabase } from '../lib/supabase'
 import { User } from '../types'
@@ -11,34 +12,68 @@ interface AuthContextType {
   session: Session | null
   loading: boolean
   signIn: (email: string, password: string) => Promise<void>
-  signUp: (email: string, password: string, name: string, username: string) => Promise<void>
+  signInWithPin: (phone: string, pin: string) => Promise<string>
   signOut: () => Promise<void>
   updateProfile: (updates: Partial<User>) => Promise<void>
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
 
+function normalizeUserRole(role: string | null | undefined, isPlatformOwner = false): User['role'] {
+  if (isPlatformOwner) return 'platform_owner'
+  return role === 'admin' || role === 'manager' ? role : 'cashier'
+}
+
+function getErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : typeof error === 'string' ? error : 'Unknown error'
+}
+
+async function getFunctionErrorMessage(error: unknown, fallback: string): Promise<string> {
+  if (error && typeof error === 'object' && 'context' in error) {
+    const context = (error as { context?: unknown }).context
+    if (context instanceof Response) {
+      try {
+        const body = await context.clone().json() as { error?: unknown }
+        if (typeof body.error === 'string') return body.error
+      } catch {
+        // Use the SDK error message if the function returned a non-JSON response.
+      }
+    }
+  }
+  return error instanceof Error ? error.message : fallback
+}
+
 // Helper function to convert auth error messages to user-friendly text
 function getAuthErrorMessage(errorMessage: string): string {
-  if (errorMessage.includes('Invalid login credentials')) {
+  const message = errorMessage.toLowerCase()
+  if (message.includes('email_address_invalid') || (message.includes('email address') && message.includes('invalid'))) {
+    return 'Use a real email address with a public domain. Supabase cannot confirm addresses ending in .local.'
+  }
+  if (message.includes('email_address_not_authorized') || message.includes('email address not authorized')) {
+    return 'Supabase email can only be sent to members of this project’s organization until custom SMTP is configured.'
+  }
+  if (message.includes('over_email_send_rate_limit') || message.includes('email rate limit')) {
+    return 'The project reached its built-in email limit. Wait before trying again or configure custom SMTP.'
+  }
+  if (message.includes('invalid login credentials')) {
     return 'Invalid email or password. Please check your credentials and try again.'
   }
-  if (errorMessage.includes('Email not confirmed')) {
+  if (message.includes('email not confirmed')) {
     return 'Please check your email and click the confirmation link to activate your account.'
   }
-  if (errorMessage.includes('User already registered')) {
+  if (message.includes('user already registered')) {
     return 'An account with this email already exists. Please sign in instead.'
   }
-  if (errorMessage.includes('Password should be at least')) {
+  if (message.includes('password should be at least')) {
     return 'Password must be at least 6 characters long.'
   }
-  if (errorMessage.includes('Invalid email')) {
+  if (message.includes('invalid email')) {
     return 'Please enter a valid email address.'
   }
-  if (errorMessage.includes('Too many requests')) {
+  if (message.includes('too many requests')) {
     return 'Too many attempts. Please wait a few minutes before trying again.'
   }
-  if (errorMessage.includes('Network error')) {
+  if (message.includes('network error') || message.includes('failed to fetch')) {
     return 'Network connection issue. Please check your internet connection.'
   }
   // Default fallback message
@@ -50,27 +85,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [profile, setProfile] = useState<User | null>(null)
   const [session, setSession] = useState<Session | null>(null)
   const [loading, setLoading] = useState(true)
+  const profileRequest = useRef(0)
 
   useEffect(() => {
-    // Get initial session
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session)
-      setUser(session?.user ?? null)
-      if (session?.user) {
-        loadProfile(session.user.id)
-      } else {
-        setLoading(false)
-      }
-    })
-
-    // Listen for auth changes
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSession(session)
-      setUser(session?.user ?? null)
-      if (session?.user) {
-        loadProfile(session.user.id)
+    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      const requestId = ++profileRequest.current
+      setSession(nextSession)
+      setUser(nextSession?.user ?? null)
+      if (nextSession?.user) {
+        setProfile(null)
+        setLoading(true)
+        // Keep profile queries outside the auth callback to avoid blocking auth events.
+        setTimeout(() => void loadProfile(nextSession.user.id, requestId), 0)
       } else {
         setProfile(null)
         setLoading(false)
@@ -80,7 +108,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => subscription.unsubscribe()
   }, [])
 
-  async function loadProfile(userId: string) {
+  async function loadProfile(userId: string, requestId: number) {
     try {
       const { data, error } = await supabase
         .from('users')
@@ -90,33 +118,67 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       if (error) throw error
 
-      if (data) {
-        setProfile({
-          id: data.id,
-          username: data.username,
-          name: data.name,
-          email: data.email,
-          role: data.role as any,
-          permissions: data.permissions || [],
-          active: data.active ?? true,
-          lastLogin: data.last_login ? new Date(data.last_login) : undefined,
-          avatar: data.avatar || undefined
-        })
+      if (requestId !== profileRequest.current) return
+      if (!data || data.active !== true) {
+        setProfile(null)
+        swalConfig.error('This account is inactive. Ask an administrator to reactivate it.')
+        await supabase.auth.signOut({ scope: 'local' })
+        return
       }
+
+      const { data: membership, error: membershipError } = await supabase
+        .from('business_memberships')
+        .select('business_id, role, active')
+        .eq('user_id', userId)
+        .maybeSingle()
+      if (membershipError) throw membershipError
+
+      const isPlatformOwner = data.is_platform_owner === true
+      let businessName: string | undefined
+      if (membership?.active && !isPlatformOwner) {
+        const { data: business, error: businessError } = await supabase
+          .from('businesses')
+          .select('name, status')
+          .eq('id', membership.business_id)
+          .maybeSingle()
+        if (businessError) throw businessError
+        if (business?.status !== 'active') throw new Error('This business is not active.')
+        businessName = business.name
+      } else if (!isPlatformOwner) {
+        throw new Error('This account is not assigned to an active business.')
+      }
+
+      setProfile({
+        id: data.id,
+        username: data.username,
+        name: data.name,
+        email: data.email || '',
+        phone: data.phone || undefined,
+        role: normalizeUserRole(membership?.role || data.role, isPlatformOwner),
+        businessId: membership?.active && !isPlatformOwner ? membership.business_id : undefined,
+        businessName,
+        isPlatformOwner,
+        permissions: data.permissions || [],
+        active: true,
+        lastLogin: data.last_login ? new Date(data.last_login) : undefined,
+        avatar: data.avatar || undefined
+      })
     } catch (error) {
+      if (requestId !== profileRequest.current) return
       console.error('Error loading profile:', error)
       Swal.fire({
         icon: 'error',
         title: 'Profile Error',
-        text: 'Failed to load user profile. Please try logging in again.',
+        text: 'Unable to verify this account. Please sign in again.',
         toast: true,
         position: 'top-end',
         showConfirmButton: false,
         timer: 5000,
         timerProgressBar: true
       })
+      await supabase.auth.signOut({ scope: 'local' })
     } finally {
-      setLoading(false)
+      if (requestId === profileRequest.current) setLoading(false)
     }
   }
 
@@ -129,108 +191,86 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       })
       if (error) throw error
       
-      // Show success toast with our styled config
-      swalConfig.success('Welcome back! You have successfully signed in.');
-    } catch (error: any) {
+      // Profile activation is verified asynchronously by the auth listener.
+    } catch (error) {
       setLoading(false)
       
       // Show error toast with our styled config
-      swalConfig.error(`Sign In Failed: ${getAuthErrorMessage(error.message)}`);
+      swalConfig.error(`Sign In Failed: ${getAuthErrorMessage(getErrorMessage(error))}`);
       throw error
     }
   }
 
-  async function signUp(email: string, password: string, name: string, username: string) {
+  async function signInWithPin(phone: string, pin: string) {
     setLoading(true)
     try {
-      const { data, error } = await supabase.auth.signUp({
-        email,
-        password,
-        options: {
-          data: {
-            name,
-            username,
-          }
-        }
+      const { data, error } = await supabase.functions.invoke('cashier-pin', {
+        body: { phone: phone.trim(), pin },
       })
       if (error) throw error
-
-      // Create user profile in database
-      if (data.user) {
-        const { data: profileData, error: profileError } = await supabase
-          .from('users')
-          .insert({
-            id: data.user.id,
-            username,
-            name,
-            email,
-            role: 'cashier', // Default role
-            permissions: ['pos_access'],
-            active: true
-          })
-          .select()
-          .single()
-
-        if (profileError) {
-          console.error('Profile creation error:', profileError)
-          throw new Error(`Failed to create user profile: ${profileError.message}`)
-        }
-
-        // Set the profile data immediately
-        if (profileData) {
-          setProfile({
-            id: profileData.id,
-            username: profileData.username,
-            name: profileData.name,
-            email: profileData.email,
-            role: profileData.role as any,
-            permissions: profileData.permissions || [],
-            active: profileData.active ?? true,
-            lastLogin: profileData.last_login ? new Date(profileData.last_login) : undefined,
-            avatar: profileData.avatar || undefined
-          })
-        }
+      if (data?.error) throw new Error(data.error)
+      if (!data?.session?.access_token || !data?.session?.refresh_token) {
+        throw new Error('Cashier PIN sign-in returned no session.')
       }
-      
+
+      const { error: sessionError } = await supabase.auth.setSession({
+        access_token: data.session.access_token,
+        refresh_token: data.session.refresh_token,
+      })
+      if (sessionError) throw sessionError
+      swalConfig.success('Cashier session started.');
+      return data.cashier_id as string
+    } catch (error) {
       setLoading(false)
-      
-      // Show success toast with our styled config
-      swalConfig.success('Account Created! Your account has been created successfully.');
-    } catch (error: any) {
-      setLoading(false)
-      
-      // Show error toast with our styled config
-      swalConfig.error(`Sign Up Failed: ${getAuthErrorMessage(error.message)}`);
+      const message = await getFunctionErrorMessage(error, 'Unable to verify the cashier PIN.')
+      swalConfig.error(message)
       throw error
     }
   }
 
   async function signOut() {
     setLoading(true)
+    profileRequest.current += 1
     try {
-      const { error } = await supabase.auth.signOut()
+      const { error } = await supabase.auth.signOut({ scope: 'local' })
       if (error) throw error
-      
-      // Show success toast with our styled config
+      setUser(null)
+      setProfile(null)
+      setSession(null)
+      setLoading(false)
       swalConfig.success('Signed Out! You have been successfully signed out.');
-    } catch (error: any) {
+    } catch (error) {
       setLoading(false)
       
       // Show error toast with our styled config
-      swalConfig.error(`Sign Out Failed: ${getAuthErrorMessage(error.message)}`);
+      swalConfig.error(`Sign Out Failed: ${getAuthErrorMessage(getErrorMessage(error))}`);
       throw error
     }
   }
 
   async function updateProfile(updates: Partial<User>) {
     if (!user) throw new Error('No user logged in')
-    
-    try {
-      const updatedProfile = await usersService.update(user.id, updates)
-      setProfile(updatedProfile)
-    } catch (error) {
-      throw error
+
+    if (profile?.isPlatformOwner) {
+      const ownerUpdates: { name?: string; username?: string } = {}
+      if (typeof updates.name === 'string') ownerUpdates.name = updates.name
+      if (typeof updates.username === 'string') ownerUpdates.username = updates.username
+      if (Object.keys(ownerUpdates).length === 0) return
+
+      const { data, error } = await supabase
+        .from('users')
+        .update(ownerUpdates)
+        .eq('id', user.id)
+        .select('id')
+        .single()
+      if (error) throw error
+      if (!data) throw new Error('Could not update the platform owner profile.')
+      setProfile(current => current ? { ...current, ...ownerUpdates } : current)
+      return
     }
+
+    const updatedProfile = await usersService.update(user.id, updates)
+    setProfile(updatedProfile)
   }
 
   const value = {
@@ -239,7 +279,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     session,
     loading,
     signIn,
-    signUp,
+    signInWithPin,
     signOut,
     updateProfile,
   }

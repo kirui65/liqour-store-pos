@@ -1,6 +1,6 @@
-# Nextera POS System
+# Liquor Store POS
 
-A modern, feature-rich Point of Sale (POS) system built with React, TypeScript, and Supabase. Designed for retail businesses of all sizes with comprehensive inventory management, sales tracking, customer management, and analytics.
+A bottle shop point of sale built with React, TypeScript, and Supabase. It includes product inventory, bottle details, sales, customer management, reporting, and a cashier age check for restricted products.
 
 ## 🚀 Features
 
@@ -8,17 +8,27 @@ A modern, feature-rich Point of Sale (POS) system built with React, TypeScript, 
 - **Multi-tab Sales Interface** - Handle multiple customers simultaneously with independent sales tabs
 - **Product Grid** - Touch-friendly interface with product search, filtering, and categories
 - **Shopping Cart** - Real-time cart management with discount application
-- **Multiple Payment Methods** - Cash, card, and customer credit support
-- **Receipt Generation** - Automatic receipt printing and email delivery
+- **Payment Methods** - M-Pesa, cash, and bank payments
+- **Receipt Generation** - Compact receipts and customer bills formatted for printing
+- **Checkout Age Check** - Record the cashier’s confirmation when a sale contains age-restricted products
+- **Cashier Shifts** - Open and close tills, log cash in/out, and reconcile expected versus counted cash
 - **Draft Sales** - Save incomplete transactions for later completion
+- **Private Table Bills** - Each cashier sees their own unpaid tables; managers and admins can oversee all tables
+- **Customer Bills** - Print an itemized bill or save it as a PDF before payment
+- **Cashier Handoff** - Switch staff accounts, auto-lock after inactivity, and retain cashier attribution on order lines
+- **Business Isolation** - Keep each business’s inventory, customers, sales, shifts, settings, and staff in its own tenant
+- **Staff Roles** - Platform owners onboard businesses, business managers manage admins and cashiers, and admins create cashiers
 
 ### Inventory Management
 - **Product Management** - Add, edit, and organize products with SKU, barcode, and categories
+- **Bottle Details** - Record brand, bottle or pack volume, and alcohol by volume (ABV)
+- **Age-Restricted Products** - Mark products that require an ID check at checkout
 - **Stock Tracking** - Real-time inventory tracking with low-stock alerts
 - **Weight-based Products** - Support for products sold by weight (kg, lb, etc.)
 - **Batch Management** - Track manufacturing dates, expiry dates, and supplier information
 - **Non-stock Items** - Option to disable inventory tracking for service items
 - **Inventory Reports** - Track stock levels, value, and movement
+- **Supplier Purchasing** - Maintain supplier contacts, create purchase orders, receive deliveries, and update weighted average costs
 
 ### Customer Management
 - **Customer Database** - Store customer information and purchase history
@@ -30,7 +40,8 @@ A modern, feature-rich Point of Sale (POS) system built with React, TypeScript, 
 - **Discount System** - Flexible discount rules with conditions and automatic application
 - **User Management** - Multi-user support with role-based permissions
 - **Sales Analytics** - Comprehensive reporting with charts and insights
-- **Data Export** - Export sales data to CSV for external analysis
+- **Operations Dashboard** - Track gross profit, cashier and shift performance, fast/slow movers, and reorder suggestions
+- **Data Export** - Export sales, transaction, inventory, customer, and shift reports as PDF files
 - **Touch Interface** - Optimized for both desktop and touch devices
 - **Responsive Design** - Works seamlessly on tablets, phones, and desktops
 
@@ -48,7 +59,7 @@ A modern, feature-rich Point of Sale (POS) system built with React, TypeScript, 
 ## 📦 Installation
 
 ### Prerequisites
-- Node.js (v18 or higher)
+- Node.js (v20.19+ or v22.12+)
 - npm or yarn
 - Supabase account
 
@@ -57,7 +68,7 @@ A modern, feature-rich Point of Sale (POS) system built with React, TypeScript, 
 1. **Clone the repository**
    ```bash
    git clone https://github.com/iamchandira/nextera-pos-system
-   cd pos
+   cd nextera-pos-system
    ```
 
 2. **Install dependencies**
@@ -70,17 +81,17 @@ A modern, feature-rich Point of Sale (POS) system built with React, TypeScript, 
    ```env
    VITE_SUPABASE_URL=your_supabase_project_url
    VITE_SUPABASE_ANON_KEY=your_supabase_anon_key
-   VITE_SUPABASE_SERVICE_ROLE_KEY=your_supabase_service_role_key
    ```
+
+   Use only the public anon/publishable key in browser configuration. Never add a service-role key to a `VITE_` variable; the app provisions staff accounts through a server-side Supabase Edge Function.
 
 4. **Database Setup**
    
-   **Option A: Complete Database Initialization (Recommended)**
+   **Option A: Initialize a new database**
    
-   Run the complete database setup script in your Supabase SQL editor:
+   For a new database, run `supabase_init.sql` in your Supabase SQL editor, then apply the tracked Supabase migrations. The migrations add spotchecks, cashier accounts, role enforcement, PIN throttling, atomic sale/inventory rules, and business tenancy.
    ```sql
-   -- Execute the complete initialization script
-   -- Copy and paste the entire content from supabase_complete_init.sql
+   -- Copy and paste the content from supabase_init.sql
    ```
    
    This script will:
@@ -98,7 +109,7 @@ A modern, feature-rich Point of Sale (POS) system built with React, TypeScript, 
    CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
    CREATE EXTENSION IF NOT EXISTS "pgcrypto";
    
-   -- Create core tables (see supabase_complete_init.sql for full schema)
+   -- Create core tables (see supabase_init.sql for full schema)
    -- Then add required columns and indexes:
    ALTER TABLE products 
    ADD COLUMN IF NOT EXISTS track_inventory BOOLEAN DEFAULT true;
@@ -110,23 +121,59 @@ A modern, feature-rich Point of Sale (POS) system built with React, TypeScript, 
    CREATE INDEX IF NOT EXISTS idx_customers_name ON customers(name);
    ```
 
+   **Existing database:** Apply the tracked migrations in order. The tenancy migration puts existing records into a legacy business and assigns existing users to it. With the Supabase CLI, link the project and run:
+   ```bash
+   supabase db push --remote=<project-ref>
+   ```
+   This includes tenant-scoped RLS, role-based staff controls, cashier-private tabs and sales, server-validated checkout, atomic stock deductions, shift and purchase controls, PIN lockouts, and card-data cleanup. The standalone migration copies above predate the latest security migration; use the tracked `supabase/migrations/` sequence as the source of truth.
+
+   Push the Auth settings and deploy the account functions after applying the migration:
+   ```bash
+   supabase config push
+   supabase functions deploy cashier-pin create-user update-user create-business set-business-status --remote=<project-ref> --use-api
+   ```
+   The cashier PIN function checks the cashier’s confirmed phone and PIN through Supabase Auth and rate-limits repeated attempts. Staff and business provisioning functions use the server-side service role secret; never expose that secret in a `VITE_` variable.
+
 5. **Initial Application Setup**
    
-   After database setup, configure the application:
+   After database setup, create the first Auth user in Supabase Dashboard → Authentication → Users. Then mark one trusted account as the platform owner in the SQL Editor. Replace the example email with that account’s email:
+   ```sql
+   UPDATE public.users
+   SET is_platform_owner = true, active = true, permissions = '{}'
+   WHERE email = 'owner@example.com';
+   ```
+
+   Sign in with that account, open **Businesses**, and either create a business with its first manager or assign a manager to the existing legacy business. Share the manager’s temporary password directly with them.
+
+   The role hierarchy is:
+   - **Platform Owner**: uses a separate control center to onboard businesses, create manager/admin/cashier accounts, and stop or resume a business POS. Platform owners cannot sell or create orders. Platform owner status is assigned manually, not through staff management.
+   - **Business Manager**: creates business admins; promotes, edits, deactivates, or reactivates admins and cashiers. A manager cannot create another manager.
+   - **Business Admin**: creates cashier accounts only. Admins cannot edit, promote, deactivate, or delete staff accounts.
+   - **Cashier**: uses the POS with a phone number and six-digit PIN.
+
+   Deactivation preserves sales and shift history. Staff accounts are not hard-deleted so historical records retain their attribution.
+
+   After onboarding, configure the store and inventory from the business account:
    ```bash
    # Start the development server
    npm run dev
    ```
    
    Navigate to the application and:
-   1. **Create Admin User**: Register the first user
-   2. **Configure Store Settings**: Go to Settings → Store Information
-   3. **Add Initial Products**: Go to Inventory → Add Product
-   4. **Create User Accounts**: Go to User Management to add cashiers/managers
+   1. **Configure Store Settings**: Go to Settings → Store Information
+   2. **Add Initial Products**: Go to Inventory → Add Product
+   3. **Create Staff Accounts**: A manager creates business admins and cashiers; an admin can create cashier accounts only.
+   4. Cashiers sign in with their phone number and PIN. Admins and managers use their email and password. Public self-sign-up is disabled.
 
 6. **Build for Production**
    ```bash
    npm run build
+   ```
+
+7. **Run checks**
+   ```bash
+   npm test
+   npm run lint
    ```
 
 ## 🏗️ Project Structure
@@ -140,19 +187,25 @@ src/
 │   ├── inventory/       # Product and inventory management
 │   ├── layout/          # Layout components (Header, etc.)
 │   ├── pos/            # Core POS interface
+│   ├── purchasing/      # Suppliers, purchase orders, and stock receiving
 │   ├── reports/        # Analytics and reporting
+│   ├── shifts/         # Cashier till shifts and reconciliation
 │   ├── settings/       # Application settings
 │   └── transactions/   # Transaction history
 ├── context/            # React Context providers
 ├── lib/               # Utilities and services
 ├── types/             # TypeScript type definitions
 ├── main.tsx          # Application entry point
-└── supabase_complete_init.sql  # Complete database initialization script
+├── supabase_init.sql  # Database initialization script
+├── supabase_liquor_store_migration.sql  # Liquor product and age-check migration
+└── supabase_pos_operations_migration.sql  # Shifts, purchasing, and reporting data
 ```
 
 ## 🗄️ Database Files
 
-- **`supabase_complete_init.sql`** - Complete database setup script that creates all tables, indexes, functions, triggers, and default data. Run this in your Supabase SQL editor for complete setup.
+- **`supabase_init.sql`** - Creates the database tables, indexes, policies, triggers, and liquor store defaults for a new database.
+- **`supabase_liquor_store_migration.sql`** - Adds bottle metadata and age-check fields to an existing database.
+- **`supabase_pos_operations_migration.sql`** - Adds shift reconciliation and supplier purchase order tables and procedures to an existing database.
 
 ## 🔧 Configuration
 
@@ -170,7 +223,6 @@ The application requires several tables in Supabase:
 ### Environment Variables
 - `VITE_SUPABASE_URL` - Your Supabase project URL
 - `VITE_SUPABASE_ANON_KEY` - Your Supabase anonymous key
-- `VITE_SUPABASE_SERVICE_ROLE_KEY` - Your Supabase service role key
 
 ## 📱 Usage
 
@@ -201,7 +253,7 @@ The application requires several tables in Supabase:
 1. Go to Reports & Analytics
 2. Select date range
 3. View sales trends, top products, and performance metrics
-4. Export data for further analysis
+4. Export a PDF report for sharing or printing
 
 ## 🎨 Customization
 
@@ -218,7 +270,10 @@ The application requires several tables in Supabase:
 ## 🔒 Security
 
 - **Authentication**: Handled by Supabase Auth
-- **Authorization**: Role-based access control
+- **Authorization**: Database RLS limits cashiers to their own sales, shifts, and unpaid tables; admins and managers can review store-wide activity
+- **Checkout integrity**: Product prices, discount rules, age checks, and stock are verified in the database; sale and stock updates commit together
+- **Payment methods**: Sales are recorded as M-Pesa, cash, or bank
+- **PIN protection**: Cashier PIN attempts are serialized and temporarily locked after repeated failures
 - **Data Protection**: All data encrypted in transit and at rest
 - **Environment Variables**: Sensitive data stored securely
 

@@ -1,41 +1,69 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { ShoppingCart } from 'lucide-react';
 import { ProductGrid } from './ProductGrid';
 import { Cart } from './Cart';
 import { CheckoutModal } from './CheckoutModal';
 import { SalesTabManager } from './SalesTabManager';
-import { Product, Sale } from '../../types';
+import { Product } from '../../types';
 import { useApp } from '../../context/SupabaseAppContext';
 import { useAuth } from '../../context/AuthContext';
-import { salesService } from '../../lib/services';
+import { cashierShiftsService, salesTabsService } from '../../lib/services';
 import { swalConfig } from '../../lib/sweetAlert';
+import { BillPrint } from './BillPrint';
+import { CashierPinModal } from '../auth/CashierPinModal';
 
 export function POSTerminal() {
   const { state, dispatch } = useApp();
-  const { user } = useAuth();
+  const { user, profile } = useAuth();
   const [showCheckout, setShowCheckout] = useState(false);
-  const [lastSale, setLastSale] = useState<Sale | null>(null);
+  const [showMobileCart, setShowMobileCart] = useState(false);
+  const [showBill, setShowBill] = useState(false);
+  const [billNumber, setBillNumber] = useState('');
+  const [showOrderCashierPin, setShowOrderCashierPin] = useState(false);
+  const [showBillCashierPin, setShowBillCashierPin] = useState(false);
+  const [pendingBillCashierId, setPendingBillCashierId] = useState<string | null>(null);
+  const [orderReadyCashierId, setOrderReadyCashierId] = useState<string | null>(null);
+  const [pendingProduct, setPendingProduct] = useState<{ product: Product; weight?: number } | null>(null);
+  const activeTable = state.salesTabs.find(tab => tab.id === state.activeSalesTab);
+  const cashierName = user && profile && profile.id === user.id ? profile.name : state.currentUser?.name || profile?.phone || user?.phone || 'Unknown';
+  const cartItemCount = state.cart.reduce((sum, item) => sum + item.quantity, 0);
+  const cartTotal = state.cart.reduce((sum, item) => sum + item.subtotal, 0);
 
-  const addToCart = (product: Product, weight?: number) => {
-    // Only check stock if inventory tracking is enabled
-    if (product.trackInventory && product.stock <= 0) return;
+  const addProductToCart = useCallback((product: Product, weight: number | undefined, cashierId: string, cashier: string) => {
+    const requestedStock = product.isWeightBased ? weight || 0 : 1;
+    if (product.trackInventory !== false && product.stock <= 0) return;
+    if (product.trackInventory !== false && product.isWeightBased && requestedStock > product.stock) {
+      swalConfig.warning(`Only ${product.stock} ${product.unit || 'units'} of ${product.name} are in stock.`);
+      return;
+    }
 
     const existingItemIndex = state.cart.findIndex(item => 
       item.product.id === product.id && 
+      item.cashierId === cashierId &&
       (product.isWeightBased ? false : true) // For weight-based products, always add new item
     );
     
     if (existingItemIndex >= 0 && !product.isWeightBased) {
       const existingItem = state.cart[existingItemIndex];
       const newQuantity = existingItem.quantity + 1;
+      const itemPrice = product.price;
+      const existingTotal = itemPrice * existingItem.quantity;
+      const nextTotal = itemPrice * newQuantity;
+      const discount = existingItem.discountType === 'percentage' && existingTotal > 0
+        ? nextTotal * (existingItem.discount / existingTotal)
+        : Math.min(existingItem.discount || 0, nextTotal);
       
       // Only check stock limits if inventory tracking is enabled
-      if (!product.trackInventory || newQuantity <= product.stock) {
+      if (product.trackInventory === false || newQuantity <= product.stock) {
         const updatedItem = {
           ...existingItem,
           quantity: newQuantity,
-          subtotal: product.price * newQuantity - (existingItem.discount || 0)
+          discount,
+          subtotal: nextTotal - discount
         };
         dispatch({ type: 'UPDATE_CART_ITEM', payload: { index: existingItemIndex, item: updatedItem } });
+      } else {
+        swalConfig.warning(`Only ${product.stock} ${product.unit || 'units'} of ${product.name} are in stock.`);
       }
     } else {
       // For weight-based products or new items
@@ -49,30 +77,67 @@ export function POSTerminal() {
         weight: itemWeight,
         discount: 0,
         discountType: 'percentage' as const,
-        subtotal: price
+        subtotal: price,
+        cashierId,
+        cashierName: cashier,
       };
       dispatch({ type: 'ADD_TO_CART', payload: newItem });
     }
 
-    // Update current sales tab
-    if (state.activeSalesTab) {
-      dispatch({
-        type: 'UPDATE_SALES_TAB',
-        payload: {
-          id: state.activeSalesTab,
-          updates: { cart: state.cart }
-        }
-      });
+  }, [dispatch, state.cart]);
+
+  const addToCart = (product: Product, weight?: number) => {
+    if (!user || !profile || profile.id !== user.id) return;
+    if (orderReadyCashierId !== user.id) {
+      setPendingProduct({ product, weight });
+      setShowOrderCashierPin(true);
+      return;
     }
+    addProductToCart(product, weight, user.id, profile.name);
   };
 
-  const handleCheckout = () => {
+  useEffect(() => {
+    if (!pendingProduct || !user || !profile || profile.id !== user.id || orderReadyCashierId !== user.id) return;
+    addProductToCart(pendingProduct.product, pendingProduct.weight, user.id, profile.name);
+    setPendingProduct(null);
+  }, [addProductToCart, orderReadyCashierId, pendingProduct, profile, user]);
+
+  useEffect(() => {
+    if (!pendingBillCashierId || !user || !profile || user.id !== pendingBillCashierId || profile.id !== user.id) return;
+    setBillNumber(current => current || `BILL-${Date.now()}`);
+    setShowBill(true);
+    setPendingBillCashierId(null);
+  }, [pendingBillCashierId, profile, user]);
+
+  useEffect(() => {
+    setOrderReadyCashierId(null);
+    setPendingProduct(null);
+    setBillNumber('');
+  }, [state.activeSalesTab]);
+
+  useEffect(() => {
+    if (state.cart.length === 0) setBillNumber('');
+  }, [state.cart.length]);
+
+  const handleCheckout = async () => {
+    if (!user) return;
+    try {
+      const activeShift = await cashierShiftsService.getActive(user.id);
+      if (!activeShift) {
+        swalConfig.warning('Open a cashier shift before completing a sale. Use the Shifts tab to start a shift.');
+        return;
+      }
+    } catch (error) {
+      console.error('Unable to verify cashier shift:', error);
+      swalConfig.error('Unable to verify your cashier shift. Please try again.');
+      return;
+    }
     setShowCheckout(true);
   };
 
-  const handleCheckoutComplete = (sale: Sale) => {
-    setLastSale(sale);
+  const handleCheckoutComplete = () => {
     setShowCheckout(false);
+    setShowMobileCart(false);
     
     // Clear current tab after successful checkout
     if (state.activeSalesTab) {
@@ -86,72 +151,120 @@ export function POSTerminal() {
     }
   };
 
-  const saveDraft = async () => {
-    if (state.cart.length === 0) return;
+  const saveTableOrder = async () => {
+    if (state.cart.length === 0 || !user) return;
+
+    const confirmation = await swalConfig.confirm(
+      'Confirm cashier',
+      `This table order will stay open for ${activeTable?.name || 'this sale'}. New items are attributed to ${cashierName}. If another cashier is using this device, cancel and switch cashier from the header first.`,
+      'Save table order'
+    );
+    if (!confirmation.isConfirmed) return;
 
     try {
-      const subtotal = state.cart.reduce((sum, item) => {
-        const price = item.product.isWeightBased 
-          ? (item.product.pricePerUnit || 0) * (item.weight || 1)
-          : item.product.price;
-        return sum + (price * item.quantity);
-      }, 0);
-      const totalDiscount = state.cart.reduce((sum, item) => sum + (item.discount || 0), 0);
-      const taxAmount = (subtotal - totalDiscount) * (state.settings.taxRate / 100);
-      const total = subtotal - totalDiscount + taxAmount;
-
-      const draftSale: Omit<Sale, 'id'> = {
-        invoiceNumber: `DRAFT-${Date.now().toString().slice(-6)}`,
-        customerId: state.selectedCustomer?.id,
-        customerName: state.selectedCustomer?.name,
-        items: state.cart,
-        subtotal,
-        discountAmount: totalDiscount,
-        taxAmount,
-        total,
-        paymentMethod: 'cash',
-        status: 'completed',
-        cashier: user?.user_metadata?.full_name || user?.email || 'Unknown',
-        timestamp: new Date(),
-        receiptNumber: `DRAFT-${Date.now().toString().slice(-6)}`,
-        notes: 'DRAFT_SALE - payment pending',
-      };
-
-      // Save to Supabase and update local state
-      const savedDraft = await salesService.create(draftSale);
-      dispatch({ type: 'ADD_SALE', payload: savedDraft });
-      dispatch({ type: 'CLEAR_CART' });
-      
-      // Clear current tab
-      if (state.activeSalesTab) {
-        dispatch({
-          type: 'UPDATE_SALES_TAB',
-          payload: {
-            id: state.activeSalesTab,
-            updates: { cart: [], selectedCustomer: null }
-          }
-        });
-      }
-
-      swalConfig.success('Draft sale saved successfully!');
+      if (!state.activeSalesTab) throw new Error('Choose a table before saving this order.');
+      await salesTabsService.update(state.activeSalesTab, {
+        cart: state.cart,
+        selectedCustomer: state.selectedCustomer,
+      });
+      setOrderReadyCashierId(null);
+      swalConfig.success(`Order saved for ${activeTable?.name || 'this table'} and is still pending payment.`);
     } catch (error) {
-      console.error('Error saving draft:', error);
-      swalConfig.error('Failed to save draft. Please try again.');
+      console.error('Error saving table order:', error);
+      swalConfig.error('Failed to save this table order. Please try again.');
     }
   };
 
+  const printCustomerBill = () => {
+    if (!user || state.cart.length === 0) return;
+    if (orderReadyCashierId === user.id) {
+      setBillNumber(current => current || `BILL-${Date.now()}`);
+      setShowBill(true);
+      return;
+    }
+    setShowBillCashierPin(true);
+  };
+
+  const billSubtotal = state.cart.reduce((sum, item) => {
+    const price = item.product.isWeightBased
+      ? (item.product.pricePerUnit || 0) * (item.weight || 1)
+      : item.product.price;
+    return sum + (price * item.quantity);
+  }, 0);
+  const billDiscount = state.cart.reduce((sum, item) => sum + (item.discount || 0), 0);
+  const billTax = (billSubtotal - billDiscount) * (state.settings.taxRate / 100);
+  const billTotal = billSubtotal - billDiscount + billTax;
+
   return (
-    <div className="flex h-full bg-gray-50">
+    <div className="relative flex h-full min-h-[34rem] flex-row bg-gray-50 lg:min-h-0">
       <SalesTabManager />
-      <div className="flex flex-1 overflow-hidden">
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <ProductGrid onAddToCart={addToCart} />
-        <Cart onCheckout={handleCheckout} onSaveDraft={saveDraft} />
+        <Cart className="hidden lg:flex" onCheckout={handleCheckout} onSaveOrder={saveTableOrder} onPrintBill={printCustomerBill} />
+
+        <button
+          type="button"
+          onClick={() => setShowMobileCart(true)}
+          className="touch-target fixed bottom-5 right-5 z-30 inline-flex items-center gap-3 rounded-full bg-rose-950 px-5 py-3 font-semibold text-white shadow-xl transition hover:bg-rose-900 focus:outline-none focus:ring-2 focus:ring-amber-500 focus:ring-offset-2 lg:hidden"
+          aria-label={`Open cart with ${cartItemCount} items`}
+        >
+          <ShoppingCart className="h-5 w-5" />
+          <span>Cart · {cartItemCount}</span>
+          {cartItemCount > 0 && <span className="border-l border-white/25 pl-3 text-amber-200">{state.settings.currency} {cartTotal.toFixed(2)}</span>}
+        </button>
+
+        {showMobileCart && (
+          <div className="absolute inset-0 z-40 flex items-stretch justify-end bg-gray-950/40 p-2 sm:p-4 lg:hidden">
+          <Cart className="flex w-full max-w-md overflow-hidden rounded-2xl shadow-2xl" onCheckout={handleCheckout} onSaveOrder={saveTableOrder} onPrintBill={printCustomerBill} onClose={() => setShowMobileCart(false)} />
+          </div>
+        )}
         
         <CheckoutModal
           isOpen={showCheckout}
           onClose={() => setShowCheckout(false)}
           onComplete={handleCheckoutComplete}
         />
+
+        {showBill && activeTable && (
+          <BillPrint
+            tableName={activeTable.name}
+            billNumber={billNumber || `BILL-${Date.now()}`}
+            items={state.cart}
+            customerName={state.selectedCustomer?.name}
+            cashierName={cashierName}
+            subtotal={billSubtotal}
+            discountAmount={billDiscount}
+            taxAmount={billTax}
+            total={billTotal}
+            onClose={() => setShowBill(false)}
+          />
+        )}
+
+        {showOrderCashierPin && (
+          <CashierPinModal
+            title="Confirm cashier before ordering"
+            description={`Authenticate before adding items to ${activeTable?.name || 'this table'}.`}
+            buttonLabel="Start order"
+            onClose={() => { setShowOrderCashierPin(false); setPendingProduct(null); }}
+            onSuccess={cashierId => {
+              setOrderReadyCashierId(cashierId);
+              setShowOrderCashierPin(false);
+            }}
+          />
+        )}
+
+        {showBillCashierPin && (
+          <CashierPinModal
+            title="Confirm cashier before printing"
+            description={`Authenticate the cashier giving the bill for ${activeTable?.name || 'this table'}.`}
+            buttonLabel="Print customer bill"
+            onClose={() => setShowBillCashierPin(false)}
+            onSuccess={cashierId => {
+              setPendingBillCashierId(cashierId);
+              setShowBillCashierPin(false);
+            }}
+          />
+        )}
       </div>
     </div>
   );

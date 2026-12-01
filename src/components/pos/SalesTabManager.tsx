@@ -1,15 +1,36 @@
 import { Plus, X } from 'lucide-react';
+import { useState } from 'react';
 import { useApp } from '../../context/SupabaseAppContext';
 import { SalesTab } from '../../types';
 import { salesTabsService } from '../../lib/services';
 import { useAuth } from '../../context/AuthContext';
+import { swalConfig } from '../../lib/sweetAlert';
 
 export function SalesTabManager() {
   const { state, dispatch } = useApp();
-  const { user } = useAuth();
+  const { user, profile } = useAuth();
+  const isPrivileged = profile?.role === 'admin' || profile?.role === 'manager';
+  const [showNewTable, setShowNewTable] = useState(false);
+  const [tableName, setTableName] = useState('');
+
+  const openNewTableDialog = () => {
+    let tableNumber = 1;
+    while (state.salesTabs.some(tab => tab.name.trim().toLowerCase() === `table ${tableNumber}`)) tableNumber += 1;
+    setTableName(`Table ${tableNumber}`);
+    setShowNewTable(true);
+  };
 
   const createNewTab = async () => {
     if (!user) return;
+    const normalizedName = tableName.trim();
+    if (!normalizedName) {
+      swalConfig.warning('Enter a table name or number.');
+      return;
+    }
+    if (state.salesTabs.some(tab => tab.name.trim().toLowerCase() === normalizedName.toLowerCase())) {
+      swalConfig.warning('That table already has an open bill. Select it from the table list.');
+      return;
+    }
     
     try {
       // Save current tab's state before creating a new one
@@ -33,25 +54,33 @@ export function SalesTabManager() {
       }
 
       const newTabData: Omit<SalesTab, 'id' | 'createdAt'> = {
-        name: `Sale ${state.salesTabs.length + 1}`,
+        name: normalizedName,
         cart: [],
         selectedCustomer: null,
       };
       
       const newTab = await salesTabsService.create(user.id, newTabData);
       dispatch({ type: 'ADD_SALES_TAB', payload: newTab });
+      setShowNewTable(false);
     } catch (error) {
       console.error('Error creating new tab:', error);
+      swalConfig.error('Could not open the table. Please try again.');
     }
   };
 
   const closeTab = async (tabId: string) => {
     if (state.salesTabs.length > 1) {
+      const tab = state.salesTabs.find(entry => entry.id === tabId);
+      if (tab?.cart.length) {
+        swalConfig.warning(`${tab.name} still has an unpaid bill. Complete payment or remove its items before closing the table.`);
+        return;
+      }
       try {
         await salesTabsService.delete(tabId);
         dispatch({ type: 'REMOVE_SALES_TAB', payload: tabId });
       } catch (error) {
         console.error('Error closing tab:', error);
+        swalConfig.error('Could not close this table. Please try again.');
       }
     }
   };
@@ -77,6 +106,7 @@ export function SalesTabManager() {
           });
         } catch (error) {
           console.error('Error saving current tab:', error);
+          swalConfig.warning('This sale could not be synced, but the tab will remain available until you retry.');
         }
       }
     }
@@ -92,52 +122,65 @@ export function SalesTabManager() {
     <div className="w-16 bg-white border-r border-gray-200 flex flex-col h-full">
       {/* Sale Buttons with Rotated Text */}
       <div className="flex-1 overflow-y-auto py-2 space-y-1">
-        {state.salesTabs.map((tab, index) => {
+        {state.salesTabs.map((tab) => {
           const isActive = state.activeSalesTab === tab.id;
           const itemCount = getItemCount(tab);
-          const tabNumber = index + 1; // Correct sequential numbering
+          const ownerName = tab.userId
+            ? state.users.find(account => account.id === tab.userId)?.name
+            : undefined;
+          const ownerAlreadyNamed = Boolean(ownerName && tab.name.toLocaleLowerCase().includes(ownerName.toLocaleLowerCase()));
+          const displayName = isPrivileged && ownerName && tab.userId !== user?.id && !ownerAlreadyNamed
+            ? `${tab.name} · ${ownerName}`
+            : tab.name;
           
           return (
-            <div key={tab.id} className="relative flex flex-col items-center">
+            <div key={tab.id} className="group relative mx-auto flex flex-col items-center">
               <button
+                type="button"
                 onClick={() => switchTab(tab.id)}
-                className={`relative w-12 h-20 rounded-md text-xs font-medium transition-all group flex items-center justify-center ${
+                aria-pressed={isActive}
+                aria-label={`Switch to ${displayName}${itemCount > 0 ? `, ${itemCount} items` : ', no items'}`}
+                title={`${displayName} · ${itemCount} items`}
+                className={`relative flex h-20 w-12 items-center justify-center rounded-md text-xs font-medium transition-all ${
                   isActive
-                    ? 'bg-blue-600 text-white shadow-lg'
+                    ? 'bg-amber-600 text-white shadow-lg'
                     : 'bg-gray-100 text-gray-700 hover:bg-gray-200 hover:shadow-md'
                 }`}
               >
                 {/* Rotated Text Label */}
                 <div className="transform rotate-90 whitespace-nowrap">
-                  <span className="text-xs font-medium">
-                    Sale {tabNumber}
+                  <span className="inline-block max-w-[4.5rem] overflow-hidden text-ellipsis text-xs font-medium">
+                    {displayName}
                   </span>
                 </div>
 
                 {/* Item Count Badge */}
                 {itemCount > 0 && (
                   <div className={`absolute -top-1 -right-1 w-4 h-4 rounded-full text-xs flex items-center justify-center ${
-                    isActive ? 'bg-white text-blue-600' : 'bg-blue-600 text-white'
+                    isActive ? 'bg-white text-amber-600' : 'bg-amber-600 text-white'
                   }`}>
                     {itemCount}
                   </div>
                 )}
+              </button>
 
-                {/* Close button */}
-                {state.salesTabs.length > 1 && (
+              {/* Close button */}
+              {state.salesTabs.length > 1 && (
                   <button
+                    type="button"
                     onClick={(e) => {
                       e.stopPropagation();
                       closeTab(tab.id);
                     }}
-                    className={`absolute -bottom-1 -right-1 w-3 h-3 rounded-full bg-red-500 text-white flex items-center justify-center hover:bg-red-600 transition-colors ${
-                      isActive ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                    aria-label={`Close ${tab.name}`}
+                    title={`Close ${tab.name}`}
+                    className={`absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full bg-red-600 text-white shadow transition-colors hover:bg-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 ${
+                      isActive ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
                     }`}
                   >
-                    <X className="h-2 w-2" />
+                    <X className="h-3 w-3" />
                   </button>
-                )}
-              </button>
+              )}
             </div>
           );
         })}
@@ -146,13 +189,42 @@ export function SalesTabManager() {
       {/* Add New Sale Button */}
       <div className="p-1 border-t border-gray-100">
         <button
-          onClick={createNewTab}
+          type="button"
+          onClick={openNewTableDialog}
           className="w-12 h-10 bg-green-600 hover:bg-green-700 text-white rounded-md transition-colors flex items-center justify-center mx-auto"
-          title="Add New Sale"
+          title="Open Table"
+          aria-label="Open a new table bill"
         >
           <Plus className="h-4 w-4" />
         </button>
       </div>
+
+      {showNewTable && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-gray-950/50 p-4">
+          <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="text-lg font-bold text-gray-900">Open a table bill</h2>
+              <button type="button" onClick={() => setShowNewTable(false)} className="rounded-lg p-2 text-gray-500 hover:bg-gray-100" aria-label="Close dialog">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <label htmlFor="new-table-name" className="mb-2 block text-sm font-medium text-gray-700">Table name or number</label>
+            <input
+              id="new-table-name"
+              autoFocus
+              value={tableName}
+              onChange={event => setTableName(event.target.value)}
+              onKeyDown={event => { if (event.key === 'Enter') void createNewTab(); }}
+              className="input w-full"
+              placeholder="Table 1"
+            />
+            <div className="mt-5 flex justify-end gap-2">
+              <button type="button" onClick={() => setShowNewTable(false)} className="btn btn-secondary">Cancel</button>
+              <button type="button" onClick={() => void createNewTab()} className="btn btn-primary">Open table</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

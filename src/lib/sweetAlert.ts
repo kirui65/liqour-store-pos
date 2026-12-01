@@ -98,10 +98,10 @@ export const swalConfig = {
       color: '#2563eb',
       iconColor: '#3b82f6',
       customClass: {
-        popup: 'rounded-2xl shadow-lg border border-blue-100 backdrop-blur-sm',
-        title: 'text-blue-800 font-semibold text-base',
-        htmlContainer: 'text-blue-700 text-sm',
-        timerProgressBar: 'bg-gradient-to-r from-blue-400 to-blue-600'
+        popup: 'rounded-2xl shadow-lg border border-amber-100 backdrop-blur-sm',
+        title: 'text-amber-800 font-semibold text-base',
+        htmlContainer: 'text-amber-700 text-sm',
+        timerProgressBar: 'bg-gradient-to-r from-amber-400 to-amber-600'
       },
       didOpen: (toast) => {
         toast.addEventListener('mouseenter', Swal.stopTimer);
@@ -128,7 +128,7 @@ export const swalConfig = {
         popup: 'rounded-3xl shadow-2xl border border-gray-100',
         title: 'text-gray-900 font-bold text-xl mb-2',
         htmlContainer: 'text-gray-600 text-base',
-        confirmButton: 'bg-blue-600 hover:bg-blue-700 text-white font-medium py-3 px-6 rounded-xl shadow-sm hover:shadow-md transition-all duration-200 mr-3',
+        confirmButton: 'bg-amber-600 hover:bg-amber-700 text-white font-medium py-3 px-6 rounded-xl shadow-sm hover:shadow-md transition-all duration-200 mr-3',
         cancelButton: 'bg-gray-100 hover:bg-gray-200 text-gray-700 font-medium py-3 px-6 rounded-xl transition-all duration-200',
         actions: 'gap-3 mt-6'
       },
@@ -174,7 +174,7 @@ export const swalConfig = {
       customClass: {
         popup: 'rounded-3xl shadow-2xl border border-gray-100',
         title: 'text-gray-900 font-semibold text-lg',
-        loader: 'border-blue-500'
+        loader: 'border-amber-500'
       },
       didOpen: () => {
         Swal.showLoading();
@@ -203,8 +203,8 @@ export const swalConfig = {
       customClass: {
         popup: 'rounded-3xl shadow-2xl border border-gray-100',
         title: 'text-gray-900 font-bold text-xl mb-4',
-        input: 'w-full px-4 py-3 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all duration-200 bg-white',
-        confirmButton: 'bg-blue-600 hover:bg-blue-700 text-white font-medium py-3 px-6 rounded-xl shadow-sm hover:shadow-md transition-all duration-200 mr-3',
+        input: 'w-full px-4 py-3 border border-gray-200 rounded-xl focus:ring-2 focus:ring-amber-500 focus:border-transparent transition-all duration-200 bg-white',
+        confirmButton: 'bg-amber-600 hover:bg-amber-700 text-white font-medium py-3 px-6 rounded-xl shadow-sm hover:shadow-md transition-all duration-200 mr-3',
         cancelButton: 'bg-gray-100 hover:bg-gray-200 text-gray-700 font-medium py-3 px-6 rounded-xl transition-all duration-200',
         actions: 'gap-3 mt-6'
       },

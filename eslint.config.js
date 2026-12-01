@@ -24,5 +24,12 @@ export default tseslint.config(
         { allowConstantExport: true },
       ],
     },
+  },
+  {
+    files: ['src/context/**/*.{ts,tsx}'],
+    rules: {
+      // Context modules intentionally export providers and hooks together.
+      'react-refresh/only-export-components': 'off',
+    },
   }
 );

@@ -1,32 +1,46 @@
 import { useState } from 'react';
-import { Trash2, Plus, Minus, User, Percent, FileText, ShoppingCart } from 'lucide-react';
+import { Trash2, Plus, Minus, User, Percent, FileText, ShoppingCart, X, Printer, ShieldCheck } from 'lucide-react';
 import { CartItem, Customer } from '../../types';
 import { useApp } from '../../context/SupabaseAppContext';
 
 interface CartProps {
   onCheckout: () => void;
-  onSaveDraft: () => void;
+  onSaveOrder: () => void;
+  onPrintBill: () => void;
+  onClose?: () => void;
+  className?: string;
 }
 
-export function Cart({ onCheckout, onSaveDraft }: CartProps) {
+export function Cart({ onCheckout, onSaveOrder, onPrintBill, onClose, className = '' }: CartProps) {
   const { state, dispatch } = useApp();
   const [showCustomerSearch, setShowCustomerSearch] = useState(false);
   const [customerSearch, setCustomerSearch] = useState('');
+  const [editingAttributionIndex, setEditingAttributionIndex] = useState<number | null>(null);
+  const [correctionCashierId, setCorrectionCashierId] = useState('');
+  const [correctionReason, setCorrectionReason] = useState('');
 
   const isTouchMode = state.settings.interfaceMode === 'touch';
 
   const updateQuantity = (index: number, newQuantity: number) => {
+    const item = state.cart[index];
+    const requestedStock = item.product.isWeightBased ? (item.weight || 1) * newQuantity : newQuantity;
+    if (requestedStock > item.product.stock && item.product.trackInventory !== false) return;
     if (newQuantity <= 0) {
       dispatch({ type: 'REMOVE_FROM_CART', payload: index });
     } else {
-      const item = state.cart[index];
       const price = item.product.isWeightBased 
         ? (item.product.pricePerUnit || 0) * (item.weight || 1)
         : item.product.price;
+      const previousTotal = price * item.quantity;
+      const nextTotal = price * newQuantity;
+      const discount = item.discountType === 'percentage' && previousTotal > 0
+        ? nextTotal * (item.discount / previousTotal)
+        : Math.min(item.discount || 0, nextTotal);
       const updatedItem = {
         ...item,
         quantity: newQuantity,
-        subtotal: (price * newQuantity) - (item.discount || 0)
+        discount,
+        subtotal: nextTotal - discount
       };
       dispatch({ type: 'UPDATE_CART_ITEM', payload: { index, item: updatedItem } });
     }
@@ -43,11 +57,13 @@ export function Cart({ onCheckout, onSaveDraft }: CartProps) {
       : item.product.price;
     let discountAmount = 0;
     
+    const itemTotal = price * item.quantity;
     if (discountType === 'percentage') {
-      discountAmount = (price * item.quantity * discount) / 100;
+      discountAmount = (itemTotal * discount) / 100;
     } else {
       discountAmount = discount;
     }
+    discountAmount = Math.min(itemTotal, Math.max(0, discountAmount));
 
     const updatedItem = {
       ...item,
@@ -71,6 +87,43 @@ export function Cart({ onCheckout, onSaveDraft }: CartProps) {
     customer.phone.includes(customerSearch)
   );
 
+  const openAttributionCorrection = (index: number) => {
+    setEditingAttributionIndex(index);
+    setCorrectionCashierId(state.cart[index]?.cashierId || state.users[0]?.id || '');
+    setCorrectionReason('');
+  };
+
+  const saveAttributionCorrection = () => {
+    if (editingAttributionIndex === null || !state.currentUser) return;
+    const item = state.cart[editingAttributionIndex];
+    const cashier = state.users.find(candidate => candidate.id === correctionCashierId);
+    if (!item || !cashier || !correctionReason.trim()) return;
+
+    const change = {
+      fromCashierId: item.cashierId,
+      fromCashierName: item.cashierName,
+      toCashierId: cashier.id,
+      toCashierName: cashier.name,
+      correctedById: state.currentUser.id,
+      correctedByName: state.currentUser.name,
+      reason: correctionReason.trim(),
+      correctedAt: new Date(),
+    };
+    dispatch({
+      type: 'UPDATE_CART_ITEM',
+      payload: {
+        index: editingAttributionIndex,
+        item: {
+          ...item,
+          cashierId: cashier.id,
+          cashierName: cashier.name,
+          attributionHistory: [...(item.attributionHistory || []), change],
+        },
+      },
+    });
+    setEditingAttributionIndex(null);
+  };
+
   const subtotal = state.cart.reduce((sum, item) => {
     const price = item.product.isWeightBased 
       ? (item.product.pricePerUnit || 0) * (item.weight || 1)
@@ -81,16 +134,13 @@ export function Cart({ onCheckout, onSaveDraft }: CartProps) {
   const taxAmount = (subtotal - totalDiscount) * (state.settings.taxRate / 100);
   const total = subtotal - totalDiscount + taxAmount;
 
-  // Debug: Log current tax rate (remove this in production)
-  console.log('Current tax rate:', state.settings.taxRate);
-
   return (
-    <div className={`bg-white border-l border-gray-100 flex flex-col h-screen ${
-      isTouchMode ? 'w-96' : 'w-80'
-    } max-w-full`}>
+    <div className={`flex h-full min-h-0 w-full flex-col border-l border-gray-100 bg-white lg:w-auto ${
+      isTouchMode ? 'lg:w-96' : 'lg:w-80'
+    } ${className}`}>
       {/* Cart Header */}
       <div className="p-4 lg:p-6 border-b border-gray-100 flex-shrink-0">
-        <div className="flex items-center justify-between mb-6">
+        <div className="mb-4 flex items-center justify-between gap-3 sm:mb-6">
           <h2 className={`font-bold text-gray-900 ${isTouchMode ? 'text-xl' : 'text-lg'}`}>
             Shopping Cart
           </h2>
@@ -99,6 +149,11 @@ export function Cart({ onCheckout, onSaveDraft }: CartProps) {
             <span className="badge badge-info">
               {state.cart.length} items
             </span>
+            {onClose && (
+              <button type="button" onClick={onClose} className="rounded-lg p-2 text-gray-500 transition hover:bg-gray-100 hover:text-gray-800" aria-label="Close cart">
+                <X className="h-5 w-5" />
+              </button>
+            )}
           </div>
         </div>
 
@@ -118,6 +173,7 @@ export function Cart({ onCheckout, onSaveDraft }: CartProps) {
                 <button
                   onClick={() => dispatch({ type: 'SET_SELECTED_CUSTOMER', payload: null })}
                   className="text-green-600 hover:text-green-800 p-1 rounded-lg hover:bg-green-100 transition-colors flex-shrink-0"
+                  aria-label="Remove selected customer"
                 >
                   <Trash2 className="h-4 w-4" />
                 </button>
@@ -192,6 +248,8 @@ export function Cart({ onCheckout, onSaveDraft }: CartProps) {
               onUpdateQuantity={updateQuantity}
               onRemove={removeFromCart}
               onApplyDiscount={applyDiscount}
+              onCorrectAttribution={openAttributionCorrection}
+              canCorrectAttribution={state.currentUser?.role === 'admin' || state.currentUser?.role === 'manager'}
               isTouchMode={isTouchMode}
               currency={state.settings.currency}
             />
@@ -231,19 +289,54 @@ export function Cart({ onCheckout, onSaveDraft }: CartProps) {
                 isTouchMode ? 'btn-lg touch-friendly' : 'btn-lg'
               }`}
             >
-              Checkout
+              Review order
+            </button>
+
+            <button
+              onClick={onPrintBill}
+              disabled={state.cart.length === 0}
+              className={`btn btn-primary w-full ${isTouchMode ? 'btn-md touch-friendly' : 'btn-md'}`}
+            >
+              <Printer className="h-4 w-4" />
+              <span>Print / save customer bill</span>
             </button>
             
             <button
-              onClick={onSaveDraft}
+              onClick={onSaveOrder}
               disabled={state.cart.length === 0}
               className={`btn btn-secondary w-full ${
                 isTouchMode ? 'btn-md touch-friendly' : 'btn-md'
               }`}
             >
               <FileText className="h-4 w-4" />
-              <span>Save Draft</span>
+              <span>Save table order</span>
             </button>
+          </div>
+        </div>
+      )}
+
+      {editingAttributionIndex !== null && (
+        <div className="fixed inset-0 z-[75] flex items-center justify-center bg-gray-950/50 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="mb-4 flex items-center gap-3">
+              <div className="rounded-xl bg-amber-100 p-2 text-amber-800"><ShieldCheck className="h-5 w-5" /></div>
+              <div>
+                <h2 className="text-lg font-bold text-gray-900">Correct cashier attribution</h2>
+                <p className="text-sm text-gray-500">The change and reason are saved with this order.</p>
+              </div>
+            </div>
+            <label htmlFor="correct-cashier" className="mb-2 block text-sm font-medium text-gray-700">Cashier who entered this item</label>
+            <select id="correct-cashier" value={correctionCashierId} onChange={event => setCorrectionCashierId(event.target.value)} className="select w-full">
+              {state.users.filter(candidate => candidate.active).map(candidate => (
+                <option key={candidate.id} value={candidate.id}>{candidate.name} · {candidate.role}</option>
+              ))}
+            </select>
+            <label htmlFor="correction-reason" className="mb-2 mt-4 block text-sm font-medium text-gray-700">Reason</label>
+            <textarea id="correction-reason" value={correctionReason} onChange={event => setCorrectionReason(event.target.value)} rows={3} className="textarea w-full" placeholder="Explain why the cashier attribution is being corrected" />
+            <div className="mt-5 flex justify-end gap-2">
+              <button type="button" onClick={() => setEditingAttributionIndex(null)} className="btn btn-secondary">Cancel</button>
+              <button type="button" onClick={saveAttributionCorrection} disabled={!correctionCashierId || !correctionReason.trim()} className="btn btn-primary disabled:cursor-not-allowed disabled:opacity-50">Save correction</button>
+            </div>
           </div>
         </div>
       )}
@@ -257,14 +350,21 @@ interface CartItemCardProps {
   onUpdateQuantity: (index: number, quantity: number) => void;
   onRemove: (index: number) => void;
   onApplyDiscount: (index: number, discount: number, type: 'percentage' | 'fixed') => void;
+  onCorrectAttribution: (index: number) => void;
+  canCorrectAttribution: boolean;
   isTouchMode: boolean;
   currency: string;
 }
 
-function CartItemCard({ item, index, onUpdateQuantity, onRemove, onApplyDiscount, isTouchMode, currency }: CartItemCardProps) {
+function CartItemCard({ item, index, onUpdateQuantity, onRemove, onApplyDiscount, onCorrectAttribution, canCorrectAttribution, isTouchMode, currency }: CartItemCardProps) {
   const [showDiscountInput, setShowDiscountInput] = useState(false);
   const [discountValue, setDiscountValue] = useState('');
   const [discountType, setDiscountType] = useState<'percentage' | 'fixed'>('percentage');
+  const stockForNextUnit = item.product.isWeightBased ? (item.weight || 1) * (item.quantity + 1) : item.quantity + 1;
+  const atStockLimit = item.product.trackInventory !== false && stockForNextUnit > item.product.stock;
+  const itemGross = (item.product.isWeightBased
+    ? (item.product.pricePerUnit || 0) * (item.weight || 1)
+    : item.product.price) * item.quantity;
 
   const handleDiscountSubmit = () => {
     const value = parseFloat(discountValue);
@@ -292,15 +392,27 @@ function CartItemCard({ item, index, onUpdateQuantity, onRemove, onApplyDiscount
               <>{currency} {item.product.price.toFixed(2)} each</>
             )}
           </p>
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-500">
+            <span>Entered by {item.cashierName || 'cashier not recorded'}</span>
+            {canCorrectAttribution && (
+              <button type="button" onClick={() => onCorrectAttribution(index)} className="font-semibold text-amber-700 hover:text-amber-900">Correct</button>
+            )}
+          </div>
+          {item.attributionHistory?.length ? (
+            <p className="mt-1 break-words text-xs text-blue-700" title={item.attributionHistory.map(change => `${change.correctedAt ? new Date(String(change.correctedAt)).toLocaleString() : ''}: ${change.fromCashierName || 'Unknown'} → ${change.toCashierName}; ${change.reason} (by ${change.correctedByName})`).join('\n')}>
+              Corrected by {item.attributionHistory[item.attributionHistory.length - 1].correctedByName}: {item.attributionHistory[item.attributionHistory.length - 1].fromCashierName || 'Unknown'} → {item.attributionHistory[item.attributionHistory.length - 1].toCashierName} · {item.attributionHistory[item.attributionHistory.length - 1].reason}
+            </p>
+          ) : null}
           {item.discount > 0 && (
             <p className="text-green-600 text-xs font-medium">
-              Discount: {item.discountType === 'percentage' ? `${item.discount}%` : `${currency} ${item.discount.toFixed(2)}`}
+              Discount: {item.discountType === 'percentage' ? `${Number((item.discount / itemGross * 100).toFixed(2))}%` : `${currency} ${item.discount.toFixed(2)}`}
             </p>
           )}
         </div>
         <button
           onClick={() => onRemove(index)}
           className="text-red-500 hover:text-red-700 p-2 rounded-lg hover:bg-red-50 transition-colors flex-shrink-0"
+          aria-label={`Remove ${item.product.name} from cart`}
         >
           <Trash2 className="h-4 w-4" />
         </button>
@@ -313,6 +425,7 @@ function CartItemCard({ item, index, onUpdateQuantity, onRemove, onApplyDiscount
             className={`btn btn-secondary ${
               isTouchMode ? 'touch-friendly' : 'w-8 h-8'
             } flex items-center justify-center`}
+            aria-label={`Decrease ${item.product.name} quantity`}
           >
             <Minus className="h-4 w-4" />
           </button>
@@ -323,9 +436,12 @@ function CartItemCard({ item, index, onUpdateQuantity, onRemove, onApplyDiscount
           </span>
           <button
             onClick={() => onUpdateQuantity(index, item.quantity + 1)}
+            disabled={atStockLimit}
+            title={atStockLimit ? 'Stock limit reached' : undefined}
             className={`btn btn-secondary ${
               isTouchMode ? 'touch-friendly' : 'w-8 h-8'
-            } flex items-center justify-center`}
+            } flex items-center justify-center disabled:cursor-not-allowed disabled:opacity-40`}
+            aria-label={`Increase ${item.product.name} quantity`}
           >
             <Plus className="h-4 w-4" />
           </button>
@@ -334,7 +450,8 @@ function CartItemCard({ item, index, onUpdateQuantity, onRemove, onApplyDiscount
         <div className="flex items-center space-x-3">
           <button
             onClick={() => setShowDiscountInput(!showDiscountInput)}
-            className="text-blue-600 hover:text-blue-800 p-2 rounded-lg hover:bg-blue-50 transition-colors"
+            className="text-amber-600 hover:text-amber-800 p-2 rounded-lg hover:bg-amber-50 transition-colors"
+            aria-label={`Set discount for ${item.product.name}`}
           >
             <Percent className="h-4 w-4" />
           </button>
@@ -356,6 +473,9 @@ function CartItemCard({ item, index, onUpdateQuantity, onRemove, onApplyDiscount
           </select>
           <input
             type="number"
+            min="0"
+            max={discountType === 'percentage' ? 100 : (item.product.isWeightBased ? (item.product.pricePerUnit || 0) * (item.weight || 1) : item.product.price) * item.quantity}
+            step="0.01"
             placeholder="Discount"
             value={discountValue}
             onChange={(e) => setDiscountValue(e.target.value)}

@@ -1,18 +1,36 @@
 import React, { useState, useEffect } from 'react';
-import { X, User, Mail, Lock, Shield, Crown } from 'lucide-react';
+import { X, User, Mail, Lock, Shield, Crown, Phone } from 'lucide-react';
 import { User as UserType } from '../../types';
 import { useApp } from '../../context/SupabaseAppContext';
 import { usersService } from '../../lib/services';
-import { supabaseAdmin } from '../../lib/supabase';
+import { supabase } from '../../lib/supabase';
 import { swalConfig } from '../../lib/sweetAlert';
+import { isValidCashierPin, normalizePhoneNumber } from '../../lib/phone';
 
 interface UserModalProps {
   isOpen: boolean;
   onClose: () => void;
+  onSaved?: () => void;
   user?: UserType | null;
+  callerRole?: UserType['role'];
 }
 
-export function UserModal({ isOpen, onClose, user }: UserModalProps) {
+async function getFunctionErrorMessage(error: unknown): Promise<string> {
+  if (error && typeof error === 'object' && 'context' in error) {
+    const context = (error as { context?: unknown }).context;
+    if (context instanceof Response) {
+      try {
+        const body = await context.clone().json() as { error?: unknown };
+        if (typeof body.error === 'string') return body.error;
+      } catch {
+        // Fall back to the SDK message when the function response is not JSON.
+      }
+    }
+  }
+  return error instanceof Error ? error.message : 'Unknown error';
+}
+
+export function UserModal({ isOpen, onClose, onSaved, user, callerRole = 'admin' }: UserModalProps) {
   const { state, dispatch } = useApp();
   const [loading, setLoading] = useState(false);
   const [formData, setFormData] = useState({
@@ -20,6 +38,8 @@ export function UserModal({ isOpen, onClose, user }: UserModalProps) {
     name: '',
     email: '',
     password: '',
+    phone: '',
+    pin: '',
     role: 'cashier' as 'admin' | 'manager' | 'cashier',
     active: true,
     avatar: ''
@@ -30,9 +50,11 @@ export function UserModal({ isOpen, onClose, user }: UserModalProps) {
       setFormData({
         username: user.username,
         name: user.name,
-        email: user.email,
+        email: user.email || '',
         password: '', // Don't pre-fill password for existing users
-        role: user.role,
+        phone: user.phone || '',
+        pin: '',
+        role: user.role === 'platform_owner' ? 'admin' : user.role,
         active: user.active,
         avatar: user.avatar || ''
       });
@@ -42,12 +64,14 @@ export function UserModal({ isOpen, onClose, user }: UserModalProps) {
         name: '',
         email: '',
         password: '',
+        phone: '',
+        pin: '',
         role: 'cashier',
         active: true,
         avatar: ''
       });
     }
-  }, [user]);
+  }, [user, callerRole]);
 
   if (!isOpen) return null;
 
@@ -56,64 +80,82 @@ export function UserModal({ isOpen, onClose, user }: UserModalProps) {
     setLoading(true);
 
     try {
+      if (formData.role === 'cashier') {
+        const pinIsRequired = !user || user.role !== 'cashier' || !user.phone;
+        if (!normalizePhoneNumber(formData.phone)) {
+          swalConfig.error('Enter a valid cashier phone number, such as 0712 345 678.');
+          return;
+        }
+        if ((pinIsRequired || formData.pin) && !isValidCashierPin(formData.pin)) {
+          swalConfig.error('Choose a six-digit PIN that is not repeated or sequential.');
+          return;
+        }
+      }
+
       if (user) {
-        // Update existing user
+        if (formData.role !== 'cashier' && (user.role === 'cashier' || user.email !== formData.email.trim()) && formData.password.length < 8) {
+          swalConfig.error('Enter a password with at least 8 characters when assigning an email login.');
+          return;
+        }
         const updatedUser = await usersService.update(user.id, {
           username: formData.username,
           name: formData.name,
           email: formData.email,
+          password: formData.password || undefined,
+          phone: formData.phone,
+          pin: formData.pin || undefined,
           role: formData.role,
           active: formData.active,
           avatar: formData.avatar || undefined
         });
-        
-        dispatch({ 
-          type: 'SET_USERS', 
-          payload: state.users.map(u => u.id === user.id ? updatedUser : u)
-        });
+        dispatch({ type: 'SET_USERS', payload: state.users.map(u => u.id === user.id ? updatedUser : u) });
+        onSaved?.();
       } else {
-        // Create new user
-        if (!formData.password || formData.password.length < 6) {
-          swalConfig.error('Password must be at least 6 characters long');
+        if (formData.role !== 'cashier' && (!formData.password || formData.password.length < 8)) {
+          swalConfig.error('Password must be at least 8 characters long');
           return;
         }
 
-        // First create the auth user
-        const { data: authData, error: authError } = await supabaseAdmin.auth.admin.createUser({
-          email: formData.email,
-          password: formData.password,
-          email_confirm: true
+        const { data, error: createError } = await supabase.functions.invoke<{
+          user: {
+            id: string;
+            username: string;
+            name: string;
+            email: string | null;
+            phone: string | null;
+            role: UserType['role'];
+            permissions: string[] | null;
+            active: boolean;
+            avatar: string | null;
+          };
+        }>('create-user', {
+          body: {
+            name: formData.name,
+            role: formData.role,
+            active: formData.active,
+            avatar: formData.avatar || null,
+            ...(formData.role === 'cashier'
+              ? { phone: formData.phone, pin: formData.pin }
+              : { username: formData.username, email: formData.email, password: formData.password })
+          }
         });
 
-        if (authError) throw authError;
-
-        // Then create the user profile directly in the database
-        const { data: profileData, error: profileError } = await supabaseAdmin
-          .from('users')
-          .insert({
-            id: authData.user.id,
-            username: formData.username,
-            name: formData.name,
-            email: formData.email,
-            role: formData.role,
-            permissions: [],
-            active: formData.active,
-            avatar: formData.avatar || null
-          })
-          .select()
-          .single();
-
-        if (profileError) throw profileError;
+        if (createError) throw createError;
+        if (!data?.user) throw new Error('The user provisioning service returned no profile.');
+        const profileData = data.user;
 
         const newUser: UserType = {
           id: profileData.id,
           username: profileData.username,
           name: profileData.name,
-          email: profileData.email,
+          email: profileData.email || '',
+          phone: profileData.phone || undefined,
           role: profileData.role,
           permissions: profileData.permissions || [],
           active: profileData.active,
-          avatar: profileData.avatar || undefined
+          avatar: profileData.avatar || undefined,
+          businessId: state.currentUser?.businessId,
+          businessName: state.currentUser?.businessName,
         };
 
         dispatch({ 
@@ -123,8 +165,9 @@ export function UserModal({ isOpen, onClose, user }: UserModalProps) {
       }
 
       onClose();
-    } catch (error: any) {
-      swalConfig.error(`Error ${user ? 'updating' : 'creating'} user: ${error.message}`);
+    } catch (error) {
+      const message = await getFunctionErrorMessage(error);
+      swalConfig.error(`Error ${user ? 'updating' : 'creating'} user: ${message}`);
     } finally {
       setLoading(false);
     }
@@ -139,8 +182,8 @@ export function UserModal({ isOpen, onClose, user }: UserModalProps) {
   };
 
   const rolePermissions = {
-    admin: ['Full system access', 'User management', 'Settings configuration', 'All reports'],
-    manager: ['Sales management', 'Inventory control', 'Customer management', 'Basic reports'],
+    admin: ['Business operations and reports', 'Create cashier accounts', 'Cannot promote or edit staff accounts'],
+    manager: ['Manage business staff', 'Update business settings', 'Approve stock adjustments'],
     cashier: ['POS operations', 'Basic sales', 'Customer lookup', 'Receipt printing']
   };
 
@@ -149,7 +192,7 @@ export function UserModal({ isOpen, onClose, user }: UserModalProps) {
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto">
         <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between">
           <h2 className="text-xl font-bold text-gray-900 flex items-center space-x-2">
-            <User className="h-6 w-6 text-blue-600" />
+            <User className="h-6 w-6 text-amber-600" />
             <span>{user ? 'Edit User' : 'Add New User'}</span>
           </h2>
           <button
@@ -180,66 +223,52 @@ export function UserModal({ isOpen, onClose, user }: UserModalProps) {
               </div>
             </div>
 
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                Username *
-              </label>
-              <input
-                type="text"
-                name="username"
-                value={formData.username}
-                onChange={handleChange}
-                required
-                className="input"
-                placeholder="Enter username"
-                disabled={!!user} // Disable editing username for existing users
-              />
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                Email *
-              </label>
-              <div className="relative">
-                <Mail className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
-                <input
-                  type="email"
-                  name="email"
-                  value={formData.email}
-                  onChange={handleChange}
-                  required
-                  className="input pl-10"
-                  placeholder="Enter email address"
-                  disabled={!!user} // Disable editing email for existing users
-                />
-              </div>
-            </div>
-
-            {/* Password Field - Only show for new users */}
-            {!user && (
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Password *
-                </label>
-                <div className="relative">
-                  <Lock className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
-                  <input
-                    type="password"
-                    name="password"
-                    value={formData.password}
-                    onChange={handleChange}
-                    required={!user}
-                    minLength={6}
-                    className="input pl-10"
-                    placeholder="Enter password (min 6 characters)"
-                  />
+            {formData.role === 'cashier' ? (
+              <>
+                <div>
+                  <label className="mb-2 block text-sm font-medium text-gray-700">Cashier phone number *</label>
+                  <div className="relative">
+                    <Phone className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+                    <input type="tel" name="phone" autoComplete="tel" value={formData.phone} onChange={handleChange} required className="input pl-10" placeholder="0712 345 678" />
+                  </div>
                 </div>
-              </div>
+                <div>
+                  <label className="mb-2 block text-sm font-medium text-gray-700">Six-digit cashier PIN {user?.role === 'cashier' && user.phone ? '(optional reset)' : '*'}</label>
+                  <div className="relative">
+                    <Lock className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+                    <input type="password" name="pin" inputMode="numeric" autoComplete="new-password" pattern="[0-9]{6}" minLength={6} maxLength={6} value={formData.pin} onChange={event => setFormData(previous => ({ ...previous, pin: event.target.value.replace(/\D/g, '').slice(0, 6) }))} required={!user || user.role !== 'cashier' || !user.phone} className="input pl-10 text-center tracking-[0.5em]" placeholder={user?.role === 'cashier' && user.phone ? 'Leave blank to keep current PIN' : 'Set cashier PIN'} />
+                  </div>
+                  <p className="mt-1 text-xs text-gray-500">Avoid repeated digits and simple sequences. The cashier signs in with this phone number and PIN.</p>
+                </div>
+              </>
+            ) : (
+              <>
+                <div>
+                  <label className="mb-2 block text-sm font-medium text-gray-700">Username *</label>
+                  <input type="text" name="username" value={formData.username} onChange={handleChange} required className="input" placeholder="Enter username" disabled={Boolean(user) && callerRole !== 'platform_owner'} />
+                </div>
+                <div>
+                  <label className="mb-2 block text-sm font-medium text-gray-700">Email *</label>
+                  <div className="relative">
+                    <Mail className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+                    <input type="email" name="email" value={formData.email} onChange={handleChange} required className="input pl-10" placeholder="Enter email address" disabled={Boolean(user?.email) && callerRole !== 'platform_owner'} />
+                  </div>
+                </div>
+                {(!user || user.role === 'cashier' || callerRole === 'platform_owner') && (
+                  <div>
+                    <label className="mb-2 block text-sm font-medium text-gray-700">Account password {user && callerRole === 'platform_owner' ? '(optional)' : '*'}</label>
+                    <div className="relative">
+                      <Lock className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+                      <input type="password" name="password" value={formData.password} onChange={handleChange} required={!user || user.role === 'cashier'} minLength={8} className="input pl-10" placeholder={user && callerRole === 'platform_owner' ? 'Leave blank to keep current password' : 'At least 8 characters'} />
+                    </div>
+                  </div>
+                )}
+              </>
             )}
 
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">
-                Role *
+                Business role *
               </label>
               <div className="relative">
                 <Shield className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
@@ -251,8 +280,8 @@ export function UserModal({ isOpen, onClose, user }: UserModalProps) {
                   disabled={user?.id === state.currentUser?.id} // Prevent self-role change
                 >
                   <option value="cashier">Cashier</option>
-                  <option value="manager">Manager</option>
-                  <option value="admin">Administrator</option>
+                  {(callerRole === 'manager' || callerRole === 'platform_owner') && <option value="admin">Business admin</option>}
+                  {callerRole === 'platform_owner' && <option value="manager">Business manager</option>}
                 </select>
               </div>
             </div>
@@ -261,8 +290,8 @@ export function UserModal({ isOpen, onClose, user }: UserModalProps) {
           {/* Role Permissions Display */}
           <div className="bg-gray-50 rounded-xl p-4">
             <h3 className="text-sm font-semibold text-gray-900 mb-3 flex items-center space-x-2">
-              {formData.role === 'admin' && <Crown className="h-4 w-4 text-amber-500" />}
-              {formData.role === 'manager' && <Shield className="h-4 w-4 text-blue-500" />}
+              {formData.role === 'manager' && <Crown className="h-4 w-4 text-amber-500" />}
+              {formData.role === 'admin' && <Shield className="h-4 w-4 text-amber-500" />}
               {formData.role === 'cashier' && <User className="h-4 w-4 text-gray-500" />}
               <span className="capitalize">{formData.role} Permissions</span>
             </h3>
@@ -297,7 +326,7 @@ export function UserModal({ isOpen, onClose, user }: UserModalProps) {
               name="active"
               checked={formData.active}
               onChange={handleChange}
-              className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+              className="rounded border-gray-300 text-amber-600 focus:ring-amber-500"
               disabled={user?.id === state.currentUser?.id} // Prevent self-deactivation
             />
             <label htmlFor="active" className="text-sm font-medium text-gray-700">

@@ -1,176 +1,128 @@
-import React, { useState } from 'react';
-import { Lock, User, Mail, Eye, EyeOff, ShoppingCart } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowUpRight, Eye, EyeOff, Lock, Mail, MessageCircle, Phone, Store, Users, Wine } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { swalConfig } from '../../lib/sweetAlert';
+
+type LoginMode = 'cashier' | 'admin';
+
+const ONBOARDING_WHATSAPP_URL = `https://wa.me/254725510204?text=${encodeURIComponent(
+  'Hello, I am interested in onboarding my business to Liquor Store POS. Please share the next steps.'
+)}`;
 
 export function LoginPage() {
-  const { signIn, signUp, loading } = useAuth();
-  const [isSignUp, setIsSignUp] = useState(false);
+  const { signIn, signInWithPin, loading } = useAuth();
+  const [mode, setMode] = useState<LoginMode>('cashier');
   const [showPassword, setShowPassword] = useState(false);
-  const [credentials, setCredentials] = useState({
-    email: '',
-    password: '',
-    name: '',
-    username: ''
-  });
+  const [phone, setPhone] = useState('');
+  const [pin, setPin] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
     try {
-      if (isSignUp) {
-        if (!credentials.name.trim() || !credentials.username.trim()) {
-          // Show validation error toast with our styled config
-          swalConfig.warning('Missing Information: Name and username are required');
-          return;
-        }
-        await signUp(credentials.email, credentials.password, credentials.name, credentials.username);
-      } else {
-        await signIn(credentials.email, credentials.password);
-      }
-    } catch (error: any) {
-      // Errors are now handled by the AuthContext with SweetAlert2 toasts
-      console.debug('Login error handled by AuthContext:', error.message);
+      if (mode === 'cashier') await signInWithPin(phone, pin);
+      else await signIn(email.trim(), password);
+    } catch {
+      // AuthContext shows a user-friendly error message.
     }
   };
 
-  const resetForm = () => {
-    setCredentials({ email: '', password: '', name: '', username: '' });
-  };
-
-  const toggleMode = () => {
-    setIsSignUp(!isSignUp);
-    resetForm();
-  };
-
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-50 flex items-center justify-center p-4">
+    <div className="min-h-screen bg-gradient-to-br from-stone-50 via-amber-50 to-orange-50 flex items-center justify-center p-4">
       <div className="w-full max-w-md animate-fade-in">
         <div className="text-center mb-6">
-          <div className="inline-flex items-center justify-center w-16 h-16 bg-gradient-to-br from-blue-600 to-indigo-600 rounded-2xl mb-4 shadow-lg">
-            <ShoppingCart className="h-8 w-8 text-white" />
+          <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl mb-4 shadow-lg" style={{ background: 'linear-gradient(135deg, var(--brand-wine), var(--brand-wine-dark))' }}>
+            <Wine className="h-8 w-8 text-white" />
           </div>
-          <h1 className="text-2xl font-bold text-gray-900 mb-2">Nextera POS</h1>
-          <p className="text-gray-600">
-            {isSignUp ? 'Create your account' : 'Welcome back! Please sign in'}
-          </p>
+          <h1 className="text-2xl font-bold text-gray-900 mb-2">Liquor Store POS</h1>
+          <p className="text-gray-600">{mode === 'cashier' ? 'Cashier sign-in' : 'Administrator sign-in'}</p>
         </div>
 
         <div className="card p-8 shadow-lg border-0">
+          <div className="mb-6 grid grid-cols-2 gap-2 rounded-xl bg-gray-100 p-1">
+            <button type="button" onClick={() => setMode('cashier')} aria-pressed={mode === 'cashier'} className={`rounded-lg px-3 py-2 text-sm font-semibold ${mode === 'cashier' ? 'bg-white text-amber-900 shadow-sm' : 'text-gray-600'}`}>
+              Cashier PIN
+            </button>
+            <button type="button" onClick={() => setMode('admin')} aria-pressed={mode === 'admin'} className={`rounded-lg px-3 py-2 text-sm font-semibold ${mode === 'admin' ? 'bg-white text-amber-900 shadow-sm' : 'text-gray-600'}`}>
+              Admin / manager
+            </button>
+          </div>
+
           <form onSubmit={handleSubmit} className="space-y-5">
-            {isSignUp && (
+            {mode === 'cashier' ? (
               <>
                 <div>
-                  <label className="block text-sm font-semibold text-gray-700 mb-2">
-                    Full Name
-                  </label>
+                  <label htmlFor="cashier-phone" className="mb-2 block text-sm font-semibold text-gray-700">Phone number</label>
                   <div className="relative">
-                    <User className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
-                    <input
-                      type="text"
-                      value={credentials.name}
-                      onChange={(e) => setCredentials(prev => ({ ...prev, name: e.target.value }))}
-                      className="input pl-10 h-11"
-                      placeholder="Enter your full name"
-                      required
-                    />
+                    <Phone className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
+                    <input id="cashier-phone" type="tel" autoComplete="tel" required value={phone} onChange={event => setPhone(event.target.value)} className="input h-11 pl-10" placeholder="0712 345 678" />
                   </div>
                 </div>
-
                 <div>
-                  <label className="block text-sm font-semibold text-gray-700 mb-2">
-                    Username
-                  </label>
+                  <label htmlFor="cashier-login-pin" className="mb-2 block text-sm font-semibold text-gray-700">Six-digit PIN</label>
                   <div className="relative">
-                    <User className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
-                    <input
-                      type="text"
-                      value={credentials.username}
-                      onChange={(e) => setCredentials(prev => ({ ...prev, username: e.target.value }))}
-                      className="input pl-10 h-11"
-                      placeholder="Choose a username"
-                      required
-                    />
+                    <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
+                    <input id="cashier-login-pin" type="password" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required value={pin} onChange={event => setPin(event.target.value.replace(/\D/g, '').slice(0, 6))} className="input h-11 pl-10 text-center tracking-[0.5em]" />
+                  </div>
+                </div>
+                <p className="text-xs text-gray-500">Your administrator creates your cashier account and PIN.</p>
+              </>
+            ) : (
+              <>
+                <div>
+                  <label htmlFor="admin-email" className="mb-2 block text-sm font-semibold text-gray-700">Account email</label>
+                  <div className="relative">
+                    <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
+                    <input id="admin-email" type="email" autoComplete="username" required value={email} onChange={event => setEmail(event.target.value)} className="input h-11 pl-10" placeholder="Enter your email" />
+                  </div>
+                </div>
+                <div>
+                  <label htmlFor="admin-password" className="mb-2 block text-sm font-semibold text-gray-700">Account password</label>
+                  <div className="relative">
+                    <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
+                    <input id="admin-password" type={showPassword ? 'text' : 'password'} autoComplete="current-password" required value={password} onChange={event => setPassword(event.target.value)} className="input h-11 pl-10 pr-12" placeholder="Enter your password" />
+                    <button type="button" onClick={() => setShowPassword(value => !value)} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600" aria-label={showPassword ? 'Hide password' : 'Show password'}>
+                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
                   </div>
                 </div>
               </>
             )}
 
-            <div>
-              <label className="block text-sm font-semibold text-gray-700 mb-2">
-                Email
-              </label>
-              <div className="relative">
-                <Mail className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
-                <input
-                  type="email"
-                  value={credentials.email}
-                  onChange={(e) => setCredentials(prev => ({ ...prev, email: e.target.value }))}
-                  className="input pl-10 h-11"
-                  placeholder="Enter your email"
-                  required
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-sm font-semibold text-gray-700 mb-2">
-                Password
-              </label>
-              <div className="relative">
-                <Lock className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  value={credentials.password}
-                  onChange={(e) => setCredentials(prev => ({ ...prev, password: e.target.value }))}
-                  className="input pl-10 pr-12 h-11"
-                  placeholder="Enter your password"
-                  required
-                  minLength={6}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 hover:text-gray-600 transition-colors"
-                >
-                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              disabled={loading}
-              className="btn btn-primary w-full h-11 font-semibold shadow-md hover:shadow-lg disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center space-x-2"
-            >
-              {loading ? (
-                <>
-                  <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white"></div>
-                  <span>{isSignUp ? 'Creating Account...' : 'Signing in...'}</span>
-                </>
-              ) : (
-                <span>{isSignUp ? 'Create Account' : 'Sign In'}</span>
-              )}
+            <button type="submit" disabled={loading || (mode === 'cashier' && pin.length !== 6)} className="btn btn-primary h-11 w-full font-semibold shadow-md disabled:cursor-not-allowed disabled:opacity-50">
+              {loading ? 'Signing in…' : mode === 'cashier' ? 'Sign in with PIN' : 'Sign in'}
             </button>
           </form>
 
-          <div className="mt-6 text-center">
-            <button
-              onClick={toggleMode}
-              className="text-sm text-blue-600 hover:text-blue-800 font-medium"
-            >
-              {isSignUp
-                ? 'Already have an account? Sign in'
-                : "Don't have an account? Sign up"
-              }
-            </button>
-          </div>
-          <div className="mt-4 p-4 bg-gradient-to-r from-gray-50 to-slate-50 rounded-xl border border-gray-200">
-            <p className="text-xs font-bold text-gray-700 mb-2 text-center">Need any help?</p>
-            <p className="text-xs text-gray-600 text-center">
-              Our team is here to help you!
-            </p>
-          </div>
+          <section className="relative mt-7 overflow-hidden rounded-2xl border border-amber-200 bg-gradient-to-br from-white via-amber-50 to-orange-50 p-5 shadow-sm sm:p-6" aria-labelledby="business-onboarding-title">
+            <div aria-hidden="true" className="absolute -right-9 -top-10 h-28 w-28 rounded-full bg-amber-100/70" />
+            <div className="relative">
+              <div className="flex items-center gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-amber-800 shadow-sm ring-1 ring-amber-100">
+                  <Store className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-amber-800">For business owners</p>
+                  <h2 id="business-onboarding-title" className="mt-0.5 text-base font-bold text-gray-950">Bring your store online</h2>
+                </div>
+              </div>
+              <p className="mt-3 text-left text-sm leading-5 text-gray-600">Request a business account. Our team will guide you through setup on WhatsApp.</p>
+              <a
+                href={ONBOARDING_WHATSAPP_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn group mt-4 flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 font-semibold text-white shadow-sm transition hover:bg-emerald-800 hover:shadow-md focus:ring-2 focus:ring-emerald-600 focus:ring-offset-2"
+              >
+                <MessageCircle className="h-4 w-4" />
+                <span>Request business onboarding</span>
+                <ArrowUpRight className="h-4 w-4 opacity-80 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
+              </a>
+              <div className="mt-3 flex items-start gap-2 border-t border-amber-200/80 pt-3 text-left text-xs leading-4 text-gray-500">
+                <Users className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-800" />
+                <span>Your manager can create staff accounts after setup.</span>
+              </div>
+            </div>
+          </section>
         </div>
       </div>
     </div>
