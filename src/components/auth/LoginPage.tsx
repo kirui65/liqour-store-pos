@@ -9,11 +9,13 @@ const ONBOARDING_WHATSAPP_URL = `https://wa.me/254725510204?text=${encodeURIComp
 )}`;
 
 export function LoginPage() {
-  const { signIn, signInWithPin, requestPlatformOwnerOtp, verifyPlatformOwnerOtp, loading } = useAuth();
+  const { signIn, signInWithPin, requestPlatformOwnerOtp, requestPlatformOwnerPasswordReset, verifyPlatformOwnerOtp, loading } = useAuth();
   const [mode, setMode] = useState<LoginMode>('cashier');
   const [ownerOtpMode, setOwnerOtpMode] = useState(false);
   const [otpSent, setOtpSent] = useState(false);
   const [otpSending, setOtpSending] = useState(false);
+  const [passwordResetSending, setPasswordResetSending] = useState(false);
+  const [passwordResetRequested, setPasswordResetRequested] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [phone, setPhone] = useState('');
   const [pin, setPin] = useState('');
@@ -30,6 +32,18 @@ export function LoginPage() {
       // AuthContext shows a user-friendly error message.
     } finally {
       setOtpSending(false);
+    }
+  };
+
+  const requestPasswordReset = async () => {
+    setPasswordResetSending(true);
+    try {
+      await requestPlatformOwnerPasswordReset(email);
+      setPasswordResetRequested(true);
+    } catch {
+      // AuthContext shows a user-friendly error message.
+    } finally {
+      setPasswordResetSending(false);
     }
   };
 
@@ -103,7 +117,7 @@ export function LoginPage() {
                   <label htmlFor="admin-email" className="mb-2 block text-sm font-semibold text-gray-700">Account email</label>
                   <div className="relative">
                     <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
-                    <input id="admin-email" type="email" autoComplete="username" required value={email} onChange={event => setEmail(event.target.value)} className="input h-11 pl-10" placeholder="Enter your email" />
+                    <input id="admin-email" type="email" autoComplete="username" required value={email} onChange={event => { setEmail(event.target.value); setPasswordResetRequested(false); }} className="input h-11 pl-10" placeholder="Enter your email" />
                   </div>
                 </div>
                 {ownerOtpMode ? (
@@ -138,6 +152,15 @@ export function LoginPage() {
               {loading || otpSending ? (otpSent ? 'Verifying…' : 'Sending code…') : mode === 'cashier' ? 'Sign in with PIN' : ownerOtpMode ? otpSent ? 'Verify code and sign in' : 'Email me a sign-in code' : 'Sign in'}
             </button>
           </form>
+
+          {mode === 'admin' && !ownerOtpMode && (
+            <div className="mt-3 text-right">
+              <button type="button" onClick={() => void requestPasswordReset()} disabled={passwordResetSending || !email.trim()} className="text-sm font-semibold text-amber-800 hover:text-amber-900 disabled:cursor-not-allowed disabled:opacity-50">
+                {passwordResetSending ? 'Sending reset email…' : 'Forgot password?'}
+              </button>
+              {passwordResetRequested && <p role="status" className="mt-2 text-left text-xs leading-5 text-gray-500">If this is the root platform owner account, a password reset email will arrive shortly.</p>}
+            </div>
+          )}
 
           {mode === 'admin' && ownerOtpMode && otpSent && (
             <div className="mt-3 flex justify-between text-sm">

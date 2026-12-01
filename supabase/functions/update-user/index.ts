@@ -127,7 +127,7 @@ Deno.serve(async request => {
     .maybeSingle()
   if (targetError) return respond(500, { error: 'Could not load the user account.' })
   if (!target) return respond(404, { error: 'The user account was not found.' })
-  if (target.is_platform_owner) return respond(403, { error: 'Platform owner accounts are managed in Account settings.' })
+  if (target.is_platform_owner) return respond(403, { error: 'The root platform-owner profile is managed in Account settings.' })
 
   if (callerRole === 'admin') {
     const requestedEmail = typeof body.email === 'string' ? body.email.trim() : ''

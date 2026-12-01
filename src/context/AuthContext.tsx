@@ -13,6 +13,7 @@ interface AuthContextType {
   loading: boolean
   signIn: (email: string, password: string) => Promise<void>
   requestPlatformOwnerOtp: (email: string) => Promise<void>
+  requestPlatformOwnerPasswordReset: (email: string) => Promise<void>
   verifyPlatformOwnerOtp: (email: string, token: string) => Promise<void>
   signInWithPin: (phone: string, pin: string) => Promise<string>
   signOut: () => Promise<void>
@@ -219,6 +220,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }
 
+  async function requestPlatformOwnerPasswordReset(email: string) {
+    const normalizedEmail = email.trim().toLowerCase()
+    const { data, error } = await supabase.functions.invoke('create-platform-owner', {
+      body: { action: 'send_password_reset', email: normalizedEmail },
+    })
+    if (error) {
+      const message = await getFunctionErrorMessage(error, 'Could not request a password reset email.')
+      swalConfig.error(message)
+      throw error
+    }
+    if (data?.error) {
+      swalConfig.error(data.error)
+      throw new Error(data.error)
+    }
+  }
+
   async function verifyPlatformOwnerOtp(email: string, token: string) {
     setLoading(true)
     const normalizedEmail = email.trim().toLowerCase()
@@ -328,6 +345,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     loading,
     signIn,
     requestPlatformOwnerOtp,
+    requestPlatformOwnerPasswordReset,
     verifyPlatformOwnerOtp,
     signInWithPin,
     signOut,

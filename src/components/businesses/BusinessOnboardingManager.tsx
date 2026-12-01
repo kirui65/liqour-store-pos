@@ -1,5 +1,5 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
-import { AlertCircle, Building2, KeyRound, LogOut, Mail, Plus, Power, ShieldCheck, Store, UserRound, UserRoundPlus, Users, X } from 'lucide-react';
+import { AlertCircle, Building2, KeyRound, LogOut, Mail, Plus, ShieldCheck, Store, UserRound, Users, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useApp } from '../../context/SupabaseAppContext';
 import type { User } from '../../types';
@@ -73,7 +73,7 @@ async function getFunctionErrorMessage(error: unknown) {
 
 export function BusinessOnboardingManager() {
   const { profile, signOut, updateProfile } = useAuth();
-  const canManageOwnerAccounts = profile?.isPlatformOwner === true && profile.email.toLowerCase() === ROOT_OWNER_EMAIL;
+  const isRootOwner = profile?.isPlatformOwner === true && profile.email.toLowerCase() === ROOT_OWNER_EMAIL;
   const { dispatch } = useApp();
   const [businesses, setBusinesses] = useState<BusinessRow[]>([]);
   const [staffAccounts, setStaffAccounts] = useState<User[]>([]);
@@ -81,9 +81,6 @@ export function BusinessOnboardingManager() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [staffSaving, setStaffSaving] = useState(false);
-  const [ownerSaving, setOwnerSaving] = useState(false);
-  const [ownerLinkSendingId, setOwnerLinkSendingId] = useState<string | null>(null);
-  const [ownerRevokingId, setOwnerRevokingId] = useState<string | null>(null);
   const [accountSaving, setAccountSaving] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [statusBusinessId, setStatusBusinessId] = useState<string | null>(null);
@@ -93,8 +90,6 @@ export function BusinessOnboardingManager() {
   const [staffBusiness, setStaffBusiness] = useState<BusinessRow | null>(null);
   const [form, setForm] = useState(emptyForm);
   const [staffForm, setStaffForm] = useState(emptyStaffForm);
-  const [ownerName, setOwnerName] = useState('');
-  const [ownerEmail, setOwnerEmail] = useState('');
   const [accountName, setAccountName] = useState('');
   const [accountUsername, setAccountUsername] = useState('');
   const [accountEmail, setAccountEmail] = useState('');
@@ -150,7 +145,7 @@ export function BusinessOnboardingManager() {
     if (!profile?.isPlatformOwner) return;
     const name = accountName.trim();
     const username = accountUsername.trim();
-    const email = canManageOwnerAccounts ? ROOT_OWNER_EMAIL : accountEmail.trim().toLowerCase();
+    const email = isRootOwner ? ROOT_OWNER_EMAIL : accountEmail.trim().toLowerCase();
     if (!name || !username || !email) {
       setAccountError('Enter your name, username, and email address.');
       return;
@@ -281,79 +276,6 @@ export function BusinessOnboardingManager() {
     }
   };
 
-  const handleOwnerInviteSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!canManageOwnerAccounts) return;
-    setOwnerSaving(true);
-    setError('');
-    setSuccess('');
-    try {
-      const { data, error: invokeError } = await supabase.functions.invoke<{
-        owner: { name: string; email: string };
-      }>('create-platform-owner', {
-        body: { name: ownerName.trim(), email: ownerEmail.trim() },
-      });
-      if (invokeError) throw invokeError;
-      if (!data?.owner) throw new Error('The invitation service returned no owner account.');
-      setSuccess(`Invitation sent to ${data.owner.name} (${data.owner.email}). They can set a password from the invitation email.`);
-      setOwnerName('');
-      setOwnerEmail('');
-      await loadBusinesses();
-    } catch (inviteError) {
-      setError(await getFunctionErrorMessage(inviteError));
-    } finally {
-      setOwnerSaving(false);
-    }
-  };
-
-  const sendOwnerPasswordReset = async (owner: User) => {
-    if (!canManageOwnerAccounts) return;
-    setOwnerLinkSendingId(owner.id);
-    setError('');
-    setSuccess('');
-    try {
-      const { data, error: invokeError } = await supabase.functions.invoke<{ sent: boolean; email: string }>(
-        'create-platform-owner',
-        { body: { action: 'send_password_reset', user_id: owner.id } },
-      );
-      if (invokeError) throw invokeError;
-      if (!data?.sent) throw new Error('The email service did not confirm the password setup message.');
-      setSuccess(`Password reset email sent to ${data.email}.`);
-    } catch (sendError) {
-      setError(await getFunctionErrorMessage(sendError));
-    } finally {
-      setOwnerLinkSendingId(null);
-    }
-  };
-
-  const revokePlatformOwner = async (owner: User) => {
-    if (!canManageOwnerAccounts || owner.email.toLowerCase() === ROOT_OWNER_EMAIL) return;
-    const confirmation = await swalConfig.confirm(
-      `Revoke ${owner.name}'s platform owner access?`,
-      `${owner.email} will lose access immediately. The account will remain listed as inactive.`,
-      'Revoke access',
-    );
-    if (!confirmation.isConfirmed) return;
-
-    setOwnerRevokingId(owner.id);
-    setError('');
-    setSuccess('');
-    try {
-      const { data, error: invokeError } = await supabase.functions.invoke<{ revoked: boolean; email: string }>(
-        'create-platform-owner',
-        { body: { action: 'revoke_owner', user_id: owner.id } },
-      );
-      if (invokeError) throw invokeError;
-      if (!data?.revoked) throw new Error('The owner account service did not confirm revocation.');
-      setSuccess(`${data.email} no longer has platform owner access.`);
-      await loadBusinesses();
-    } catch (revokeError) {
-      setError(await getFunctionErrorMessage(revokeError));
-    } finally {
-      setOwnerRevokingId(null);
-    }
-  };
-
   const toggleBusinessStatus = async (business: BusinessRow) => {
     const nextStatus: BusinessStatus = business.status === 'active' ? 'suspended' : 'active';
     const action = nextStatus === 'suspended' ? 'Stop POS' : 'Resume POS';
@@ -392,7 +314,7 @@ export function BusinessOnboardingManager() {
             <div>
               <p className="text-xs font-bold uppercase tracking-[0.18em] text-amber-300">Platform owner</p>
               <h1 className="mt-1 text-2xl font-bold tracking-tight sm:text-3xl">Business control center</h1>
-              <p className="mt-2 max-w-2xl text-sm text-slate-300">Onboard businesses, create their staff accounts, and stop or resume a business POS. Platform owners do not create sales or orders.</p>
+              <p className="mt-2 max-w-2xl text-sm text-slate-300">Onboard businesses, manage staff accounts, and stop or resume a business POS. Platform owners do not create sales or orders.</p>
             </div>
           </div>
           <div className="flex shrink-0 flex-wrap gap-2 self-start sm:self-auto">
@@ -403,58 +325,6 @@ export function BusinessOnboardingManager() {
 
         {error && <div role="alert" className="flex items-start gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /><span>{error}</span></div>}
         {success && <div role="status" className="flex items-start gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800"><ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" /><span>{success}</span></div>}
-
-        <section className={`grid gap-6 ${canManageOwnerAccounts ? 'lg:grid-cols-[minmax(0,1fr)_minmax(320px,0.85fr)]' : ''}`}>
-          <div className="rounded-3xl border border-slate-200 bg-white shadow-sm">
-            <div className="border-b border-slate-100 p-5 sm:p-6">
-              <h2 className="text-lg font-bold text-slate-950">Platform owner accounts</h2>
-              <p className="mt-1 text-sm text-slate-500">{staffAccounts.filter(account => account.isPlatformOwner && account.active).length} active accounts with platform-wide access.</p>
-            </div>
-            {loading ? (
-              <div className="flex min-h-32 items-center justify-center"><div className="h-8 w-8 animate-spin rounded-full border-4 border-amber-600 border-t-transparent" /></div>
-            ) : staffAccounts.filter(account => account.isPlatformOwner).length === 0 ? (
-              <p className="px-6 py-8 text-sm text-slate-500">No platform owner accounts were found.</p>
-            ) : (
-              <ul className="divide-y divide-slate-100">
-                {staffAccounts.filter(account => account.isPlatformOwner).map(owner => (
-                  <li key={owner.id} className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-                    <div className="min-w-0">
-                      <p className="truncate font-semibold text-slate-900">{owner.name}</p>
-                      <p className="truncate text-sm text-slate-500">{owner.email}</p>
-                    </div>
-                    <div className="flex shrink-0 flex-wrap items-center gap-2">
-                      <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${owner.active ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>{owner.active ? 'Active' : 'Inactive'}</span>
-                      {canManageOwnerAccounts && <>
-                        <button type="button" onClick={() => void sendOwnerPasswordReset(owner)} disabled={!owner.active || ownerLinkSendingId === owner.id || ownerRevokingId === owner.id} className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">
-                          <Mail className="h-3.5 w-3.5" /> {ownerLinkSendingId === owner.id ? 'Sending…' : 'Reset password'}
-                        </button>
-                        {owner.email.toLowerCase() !== ROOT_OWNER_EMAIL && <button type="button" onClick={() => void revokePlatformOwner(owner)} disabled={!owner.active || ownerRevokingId === owner.id || ownerLinkSendingId === owner.id} className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-rose-200 px-3 text-xs font-semibold text-rose-800 transition hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-50">
-                          <Power className="h-3.5 w-3.5" /> {ownerRevokingId === owner.id ? 'Revoking…' : 'Revoke access'}
-                        </button>}
-                      </>}
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-
-          {canManageOwnerAccounts && <form onSubmit={handleOwnerInviteSubmit} className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-            <h2 className="text-lg font-bold text-slate-950">Invite a platform owner</h2>
-            <p className="mt-1 text-sm leading-6 text-slate-500">They’ll receive a secure invitation email and choose a password before signing in.</p>
-            <div className="mt-5 space-y-4">
-              <label className="block text-sm font-medium text-slate-700">Full name
-                <input required value={ownerName} onChange={event => setOwnerName(event.target.value)} className="input mt-1.5 w-full" autoComplete="name" />
-              </label>
-              <label className="block text-sm font-medium text-slate-700">Email address
-                <span className="relative mt-1.5 block"><Mail className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><input required type="email" value={ownerEmail} onChange={event => setOwnerEmail(event.target.value)} className="input w-full pl-10" autoComplete="email" /></span>
-              </label>
-              <button type="submit" disabled={ownerSaving || loading} className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-slate-950 px-4 text-sm font-bold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60">
-                <UserRoundPlus className="h-4 w-4" /> {ownerSaving ? 'Sending invitation…' : 'Send owner invitation'}
-              </button>
-            </div>
-          </form>}
-        </section>
 
         <section className="grid gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(320px,0.8fr)]">
           <div className="rounded-3xl border border-slate-200 bg-white shadow-sm">
@@ -598,7 +468,7 @@ export function BusinessOnboardingManager() {
                   <input required value={accountUsername} onChange={event => setAccountUsername(event.target.value)} className="input mt-1.5 w-full" autoComplete="username" />
                 </label>
                 <label className="block text-sm font-medium text-slate-700">Email address
-                  <span className="relative mt-1.5 block"><Mail className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><input required type="email" value={accountEmail} onChange={event => setAccountEmail(event.target.value)} className="input w-full pl-10 disabled:bg-slate-100 disabled:text-slate-500" autoComplete="email" disabled={canManageOwnerAccounts} /></span>
+                  <span className="relative mt-1.5 block"><Mail className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><input required type="email" value={accountEmail} onChange={event => setAccountEmail(event.target.value)} className="input w-full pl-10 disabled:bg-slate-100 disabled:text-slate-500" autoComplete="email" disabled={isRootOwner} /></span>
                 </label>
                 <div className="border-t border-slate-100 pt-4">
                   <label className="block text-sm font-medium text-slate-700">New password <span className="font-normal text-slate-400">(optional)</span>
