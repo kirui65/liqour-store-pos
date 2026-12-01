@@ -21,7 +21,13 @@
     <meta name="twitter:description" content="Liquor store point of sale, bottle inventory, and sales management." />
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <main role="status" aria-live="polite" style="min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:#faf8f4;color:#44403c;font:14px system-ui,sans-serif">
+        <span style="width:36px;height:36px;border:3px solid #e7e5e4;border-bottom-color:#b45309;border-radius:50%;animation:startup-spin .8s linear infinite"></span>
+        <p>Loading Liquor Store POS… If this takes too long, reload the page.</p>
+      </main>
+    </div>
+    <style>@keyframes startup-spin{to{transform:rotate(360deg)}}</style>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
