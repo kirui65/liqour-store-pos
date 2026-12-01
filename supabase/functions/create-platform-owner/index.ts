@@ -5,7 +5,7 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 }
-const appSiteUrl = 'https://liqour-store-pos.onrender.com'
+const appSiteUrl = 'https://pos.jaypos.co.ke'
 const passwordSetupUrl = `${appSiteUrl}/?password_setup=1`
 const rootOwnerEmail = 'pkor2003@gmail.com'
 
