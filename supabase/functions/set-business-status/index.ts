@@ -54,6 +54,22 @@ Deno.serve(async request => {
     return respond(400, { error: 'Choose active or suspended status.' })
   }
 
+  const { data: currentBusiness, error: currentBusinessError } = await admin
+    .from('businesses')
+    .select('id, billing_exempt, onboarding_fee_paid_at, onboarding_fee_waived_at, subscription_expires_at')
+    .eq('id', businessId)
+    .maybeSingle()
+  if (currentBusinessError) return respond(500, { error: 'Could not verify this business.' })
+  if (!currentBusiness) return respond(404, { error: 'The business was not found.' })
+  const billingReady = currentBusiness.billing_exempt || Boolean(
+    (currentBusiness.onboarding_fee_paid_at || currentBusiness.onboarding_fee_waived_at)
+    && currentBusiness.subscription_expires_at
+    && new Date(currentBusiness.subscription_expires_at).getTime() > Date.now()
+  )
+  if (status === 'active' && !billingReady) {
+    return respond(409, { error: 'Confirm the onboarding and monthly payments before resuming this business.' })
+  }
+
   const { data: business, error: updateError } = await admin
     .from('businesses')
     .update({ status, updated_at: new Date().toISOString() })

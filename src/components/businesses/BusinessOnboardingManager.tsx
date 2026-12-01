@@ -10,14 +10,31 @@ import { UserModal } from '../users/UserModal';
 
 type BusinessStatus = 'active' | 'suspended';
 type StaffRole = 'manager' | 'admin' | 'cashier';
+type BillingFeeType = 'onboarding' | 'monthly';
 const ROOT_OWNER_EMAIL = 'pkor2003@gmail.com';
+const ONBOARDING_FEE_KES = 2500;
+const MONTHLY_FEE_KES = 1700;
 
 interface BusinessRow {
   id: string;
   name: string;
   status: BusinessStatus;
   created_at: string;
+  billing_exempt: boolean;
+  onboarding_fee_paid_at: string | null;
+  onboarding_fee_waived_at: string | null;
+  subscription_expires_at: string | null;
   manager?: { name: string; email: string };
+}
+
+interface BillingPaymentRow {
+  id: string;
+  business_id: string;
+  fee_type: BillingFeeType;
+  amount_kes: number;
+  mpesa_receipt: string;
+  paid_at: string;
+  note: string | null;
 }
 
 interface OnboardingForm {
@@ -71,6 +88,28 @@ async function getFunctionErrorMessage(error: unknown) {
   return error instanceof Error ? error.message : 'The request failed.';
 }
 
+function hasPaidOnboardingFee(business: BusinessRow) {
+  return business.billing_exempt || Boolean(business.onboarding_fee_paid_at || business.onboarding_fee_waived_at);
+}
+
+function hasCurrentSubscription(business: BusinessRow) {
+  return business.billing_exempt || Boolean(
+    business.subscription_expires_at && new Date(business.subscription_expires_at).getTime() > Date.now()
+  );
+}
+
+function hasBillingAccess(business: BusinessRow) {
+  return hasPaidOnboardingFee(business) && hasCurrentSubscription(business);
+}
+
+function canUseBusiness(business: BusinessRow) {
+  return business.status === 'active' && hasBillingAccess(business);
+}
+
+function formatKes(amount: number) {
+  return `KSh ${new Intl.NumberFormat('en-KE').format(amount)}`;
+}
+
 export function BusinessOnboardingManager() {
   const { profile, signOut, updateProfile } = useAuth();
   const isRootOwner = profile?.isPlatformOwner === true && profile.email.toLowerCase() === ROOT_OWNER_EMAIL;
@@ -84,6 +123,12 @@ export function BusinessOnboardingManager() {
   const [accountSaving, setAccountSaving] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [statusBusinessId, setStatusBusinessId] = useState<string | null>(null);
+  const [paymentBusiness, setPaymentBusiness] = useState<BusinessRow | null>(null);
+  const [paymentType, setPaymentType] = useState<BillingFeeType>('onboarding');
+  const [paymentReceipt, setPaymentReceipt] = useState('');
+  const [paymentNote, setPaymentNote] = useState('');
+  const [paymentSaving, setPaymentSaving] = useState(false);
+  const [billingPayments, setBillingPayments] = useState<BillingPaymentRow[]>([]);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [targetBusiness, setTargetBusiness] = useState<{ id: string; name: string } | null>(null);
@@ -102,11 +147,13 @@ export function BusinessOnboardingManager() {
     setLoading(true);
     setError('');
     try {
-      const [businessResult, staffResult] = await Promise.all([
-        supabase.from('businesses').select('id, name, status, created_at').order('name'),
+      const [businessResult, staffResult, paymentResult] = await Promise.all([
+        supabase.from('businesses').select('id, name, status, created_at, billing_exempt, onboarding_fee_paid_at, onboarding_fee_waived_at, subscription_expires_at').order('name'),
         usersService.getAll(),
+        supabase.from('business_billing_payments').select('id, business_id, fee_type, amount_kes, mpesa_receipt, paid_at, note').order('paid_at', { ascending: false }),
       ]);
       if (businessResult.error) throw businessResult.error;
+      if (paymentResult.error) throw paymentResult.error;
       const managerByBusiness = new Map<string, { name: string; email: string }>();
       for (const staff of staffResult) {
         if (staff.role === 'manager' && staff.active && staff.businessId && !managerByBusiness.has(staff.businessId)) {
@@ -114,6 +161,7 @@ export function BusinessOnboardingManager() {
         }
       }
       setStaffAccounts(staffResult);
+      setBillingPayments(paymentResult.data as BillingPaymentRow[]);
       dispatch({ type: 'SET_USERS', payload: staffResult });
       setBusinesses(businessResult.data.map(row => ({
         ...row,
@@ -231,7 +279,7 @@ export function BusinessOnboardingManager() {
       if (invokeError) throw invokeError;
       if (!data?.manager) throw new Error('The onboarding service returned no manager account.');
       const name = targetBusiness?.name || form.businessName.trim();
-      setSuccess(`${name} is ready. ${data.manager.name} can sign in with ${data.manager.email}. Share the temporary password with them directly.`);
+      setSuccess(`${name} has been created. Record the ${formatKes(ONBOARDING_FEE_KES)} onboarding fee and first ${formatKes(MONTHLY_FEE_KES)} month after confirming both M-Pesa receipts. The manager can sign in once billing is active.`);
       setTargetBusiness(null);
       setForm(emptyForm);
       await loadBusinesses();
@@ -277,6 +325,10 @@ export function BusinessOnboardingManager() {
   };
 
   const toggleBusinessStatus = async (business: BusinessRow) => {
+    if (business.status !== 'active' && !hasBillingAccess(business)) {
+      setError('Record the onboarding fee and a current monthly payment before resuming this business.');
+      return;
+    }
     const nextStatus: BusinessStatus = business.status === 'active' ? 'suspended' : 'active';
     const action = nextStatus === 'suspended' ? 'Stop POS' : 'Resume POS';
     const confirmation = await swalConfig.confirm(
@@ -305,6 +357,45 @@ export function BusinessOnboardingManager() {
     }
   };
 
+  const openPaymentDialog = (business: BusinessRow) => {
+    const setupSettled = hasPaidOnboardingFee(business);
+    setPaymentBusiness(business);
+    setPaymentType(setupSettled ? 'monthly' : 'onboarding');
+    setPaymentReceipt('');
+    setPaymentNote('');
+    setError('');
+  };
+
+  const handlePaymentSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!paymentBusiness) return;
+    setPaymentSaving(true);
+    setError('');
+    setSuccess('');
+    try {
+      const { data, error: invokeError } = await supabase.functions.invoke<{
+        recorded: boolean;
+        amount_kes: number;
+      }>('record-business-payment', {
+        body: {
+          business_id: paymentBusiness.id,
+          fee_type: paymentType,
+          mpesa_receipt: paymentReceipt.trim().toUpperCase(),
+          note: paymentNote.trim(),
+        },
+      });
+      if (invokeError) throw invokeError;
+      if (!data?.recorded) throw new Error('The payment was not recorded.');
+      setSuccess(`${formatKes(data.amount_kes)} ${paymentType === 'onboarding' ? 'onboarding' : 'monthly'} payment recorded for ${paymentBusiness.name}.`);
+      setPaymentBusiness(null);
+      await loadBusinesses();
+    } catch (paymentError) {
+      setError(await getFunctionErrorMessage(paymentError));
+    } finally {
+      setPaymentSaving(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-slate-50 px-4 py-6 sm:px-6 lg:px-10">
       <div className="mx-auto max-w-6xl space-y-6">
@@ -326,6 +417,11 @@ export function BusinessOnboardingManager() {
         {error && <div role="alert" className="flex items-start gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /><span>{error}</span></div>}
         {success && <div role="status" className="flex items-start gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800"><ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" /><span>{success}</span></div>}
 
+        <section className="rounded-2xl border border-amber-200 bg-amber-50 p-4 sm:p-5">
+          <p className="text-sm font-bold text-amber-950">Business pricing</p>
+          <p className="mt-1 text-sm leading-6 text-amber-900">One-time onboarding: <strong>{formatKes(ONBOARDING_FEE_KES)}</strong>. Monthly subscription: <strong>{formatKes(MONTHLY_FEE_KES)}</strong>. New businesses need both the onboarding fee and first month ({formatKes(ONBOARDING_FEE_KES + MONTHLY_FEE_KES)}) before POS access. Verify each M-Pesa receipt before recording it. Existing businesses remain grandfathered.</p>
+        </section>
+
         <section className="grid gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(320px,0.8fr)]">
           <div className="rounded-3xl border border-slate-200 bg-white shadow-sm">
             <div className="flex items-center justify-between gap-4 border-b border-slate-100 p-5 sm:p-6">
@@ -341,7 +437,20 @@ export function BusinessOnboardingManager() {
               <div className="px-6 py-14 text-center"><Store className="mx-auto h-10 w-10 text-slate-300" /><p className="mt-3 font-semibold text-slate-800">No businesses yet</p><p className="mt-1 text-sm text-slate-500">Create the first business to begin onboarding.</p></div>
             ) : (
               <div className="divide-y divide-slate-100">
-                {businesses.map(business => (
+                {businesses.map(business => {
+                  const setupPaid = hasPaidOnboardingFee(business);
+                  const subscriptionCurrent = hasCurrentSubscription(business);
+                  const accessReady = hasBillingAccess(business);
+                  const billingLabel = !setupPaid
+                    ? 'Onboarding fee due'
+                    : !subscriptionCurrent
+                      ? 'Monthly payment due'
+                      : business.status === 'suspended'
+                        ? 'POS stopped'
+                        : business.billing_exempt
+                          ? 'POS running · grandfathered'
+                          : 'POS running';
+                  return (
                   <div key={business.id} className="space-y-4 p-5 sm:px-6">
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                       <div className="flex min-w-0 items-start gap-3">
@@ -349,8 +458,8 @@ export function BusinessOnboardingManager() {
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
                             <p className="truncate font-semibold text-slate-950">{business.name}</p>
-                            <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${business.status === 'active' ? 'bg-emerald-50 text-emerald-800' : 'bg-rose-50 text-rose-800'}`}>
-                              {business.status === 'active' ? 'POS running' : 'POS stopped'}
+                            <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${accessReady ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-800'}`}>
+                              {billingLabel}
                             </span>
                           </div>
                           {business.manager ? (
@@ -358,11 +467,14 @@ export function BusinessOnboardingManager() {
                           ) : (
                             <p className="mt-1 text-sm text-amber-800">Manager setup needed</p>
                           )}
+                          {!business.billing_exempt && business.subscription_expires_at && (
+                            <p className="mt-1 text-xs text-slate-500">Paid through {new Date(business.subscription_expires_at).toLocaleDateString()}</p>
+                          )}
                         </div>
                       </div>
                       <button
                         onClick={() => void toggleBusinessStatus(business)}
-                        disabled={statusBusinessId === business.id}
+                        disabled={statusBusinessId === business.id || (business.status !== 'active' && !accessReady)}
                         className={`inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-xl border px-3 text-sm font-semibold transition disabled:opacity-60 ${business.status === 'active' ? 'border-rose-200 bg-rose-50 text-rose-800 hover:bg-rose-100' : 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'}`}
                       >
                         <Power className="h-4 w-4" />
@@ -370,13 +482,15 @@ export function BusinessOnboardingManager() {
                       </button>
                     </div>
                     <div className="flex flex-wrap gap-2 pl-[3.25rem]">
+                      <button onClick={() => openPaymentDialog(business)} className="inline-flex min-h-9 items-center gap-2 rounded-lg bg-amber-700 px-3 py-2 text-xs font-semibold text-white transition hover:bg-amber-800"><KeyRound className="h-4 w-4" /> Record M-Pesa payment</button>
                       {!business.manager && business.status === 'active' && (
                         <button onClick={() => openManagerSetup(business)} className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"><UserRoundPlus className="h-4 w-4" /> Assign first manager</button>
                       )}
-                      <button onClick={() => openStaffSetup(business)} disabled={business.status !== 'active'} className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"><Users className="h-4 w-4" /> Create staff account</button>
+                      <button onClick={() => openStaffSetup(business)} disabled={!accessReady || business.status !== 'active'} className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"><Users className="h-4 w-4" /> Create staff account</button>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -402,6 +516,7 @@ export function BusinessOnboardingManager() {
               <label className="block text-sm font-medium text-slate-700">Temporary password
                 <input required type="password" minLength={8} value={form.password} onChange={event => setForm(current => ({ ...current, password: event.target.value }))} className="input mt-1.5 w-full" autoComplete="new-password" />
               </label>
+              {!targetBusiness && <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs leading-5 text-amber-950"><strong>Fees before POS access:</strong> {formatKes(ONBOARDING_FEE_KES)} onboarding + {formatKes(MONTHLY_FEE_KES)} first month = {formatKes(ONBOARDING_FEE_KES + MONTHLY_FEE_KES)}.</div>}
               <p className="rounded-xl bg-slate-50 px-3 py-2.5 text-xs leading-5 text-slate-600">Share the temporary password directly with the manager. They can change it after signing in.</p>
               <button type="submit" disabled={saving || loading} className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-slate-950 px-4 text-sm font-bold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60">
                 {saving ? 'Creating account…' : targetBusiness ? 'Create manager account' : 'Create business and manager'}
@@ -448,6 +563,56 @@ export function BusinessOnboardingManager() {
             </table>
           </div>
         </section>
+
+        {paymentBusiness && (
+          <div className="fixed inset-0 z-[96] flex items-center justify-center bg-slate-950/50 p-4" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget && !paymentSaving) setPaymentBusiness(null); }}>
+            <section role="dialog" aria-modal="true" aria-labelledby="billing-dialog-title" className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-3xl bg-white p-5 shadow-2xl sm:p-7">
+              <div className="mb-5 flex items-start justify-between gap-4">
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-wider text-amber-700">Business billing</p>
+                  <h2 id="billing-dialog-title" className="mt-1 text-xl font-bold text-slate-950">Record M-Pesa payment</h2>
+                  <p className="mt-1 text-sm text-slate-500">{paymentBusiness.name}</p>
+                </div>
+                <button type="button" onClick={() => setPaymentBusiness(null)} disabled={paymentSaving} aria-label="Close" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 disabled:opacity-50"><X className="h-5 w-5" /></button>
+              </div>
+              <form onSubmit={handlePaymentSubmit} className="space-y-4">
+                <label className="block text-sm font-medium text-slate-700">Payment type
+                  <select value={paymentType} onChange={event => setPaymentType(event.target.value as BillingFeeType)} className="input mt-1.5 w-full">
+                    <option value="onboarding" disabled={hasPaidOnboardingFee(paymentBusiness)}>One-time onboarding · {formatKes(ONBOARDING_FEE_KES)}</option>
+                    <option value="monthly" disabled={!hasPaidOnboardingFee(paymentBusiness)}>Monthly subscription · {formatKes(MONTHLY_FEE_KES)}</option>
+                  </select>
+                </label>
+                <div className="rounded-xl bg-slate-50 px-4 py-3">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Amount to record</p>
+                  <p className="mt-1 text-xl font-bold text-slate-950">{formatKes(paymentType === 'onboarding' ? ONBOARDING_FEE_KES : MONTHLY_FEE_KES)}</p>
+                </div>
+                <label className="block text-sm font-medium text-slate-700">M-Pesa receipt code
+                  <input required pattern="[A-Za-z0-9]{6,20}" maxLength={20} value={paymentReceipt} onChange={event => setPaymentReceipt(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 20))} className="input mt-1.5 w-full uppercase" placeholder="e.g. QWE123ABC4" autoComplete="off" />
+                </label>
+                <label className="block text-sm font-medium text-slate-700">Note <span className="font-normal text-slate-400">(optional)</span>
+                  <textarea value={paymentNote} onChange={event => setPaymentNote(event.target.value.slice(0, 500))} className="input mt-1.5 min-h-20 w-full" maxLength={500} placeholder="Payer or reference detail" />
+                </label>
+                <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs leading-5 text-amber-950">Confirm the amount and receipt in your M-Pesa account before recording it. A monthly payment extends access by one month.</p>
+                <div className="flex gap-3 pt-1">
+                  <button type="button" onClick={() => setPaymentBusiness(null)} disabled={paymentSaving} className="min-h-11 flex-1 rounded-xl border border-slate-200 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Cancel</button>
+                  <button type="submit" disabled={paymentSaving || paymentReceipt.length < 6} className="min-h-11 flex-1 rounded-xl bg-slate-950 px-4 text-sm font-bold text-white hover:bg-slate-800 disabled:opacity-60">{paymentSaving ? 'Recording…' : 'Confirm payment'}</button>
+                </div>
+              </form>
+              <div className="mt-6 border-t border-slate-100 pt-5">
+                <h3 className="text-sm font-bold text-slate-900">Payment history</h3>
+                <div className="mt-2 space-y-2">
+                  {billingPayments.filter(payment => payment.business_id === paymentBusiness.id).length === 0 ? (
+                    <p className="text-sm text-slate-500">No payments recorded.</p>
+                  ) : billingPayments.filter(payment => payment.business_id === paymentBusiness.id).slice(0, 6).map(payment => (
+                    <div key={payment.id} className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 px-3 py-2 text-sm">
+                      <div><p className="font-semibold text-slate-800">{payment.fee_type === 'onboarding' ? 'Onboarding' : 'Monthly subscription'} · {formatKes(payment.amount_kes)}</p><p className="text-xs text-slate-500">{payment.mpesa_receipt} · {new Date(payment.paid_at).toLocaleDateString()}</p></div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </section>
+          </div>
+        )}
 
         {accountOpen && (
           <div className="fixed inset-0 z-[95] flex items-center justify-center bg-slate-950/50 p-4" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setAccountOpen(false); }}>

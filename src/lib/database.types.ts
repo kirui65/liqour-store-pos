@@ -11,28 +11,76 @@ export interface Database {
     Tables: {
       businesses: {
         Row: {
+          billing_exempt: boolean
           created_at: string
           id: string
           name: string
+          onboarding_fee_paid_at: string | null
+          onboarding_fee_waived_at: string | null
           slug: string
           status: string
+          subscription_expires_at: string | null
           updated_at: string
         }
         Insert: {
+          billing_exempt?: boolean
           created_at?: string
           id?: string
           name: string
+          onboarding_fee_paid_at?: string | null
+          onboarding_fee_waived_at?: string | null
           slug: string
           status?: string
+          subscription_expires_at?: string | null
           updated_at?: string
         }
         Update: {
+          billing_exempt?: boolean
           created_at?: string
           id?: string
           name?: string
+          onboarding_fee_paid_at?: string | null
+          onboarding_fee_waived_at?: string | null
           slug?: string
           status?: string
+          subscription_expires_at?: string | null
           updated_at?: string
+        }
+        Relationships: []
+      }
+      business_billing_payments: {
+        Row: {
+          amount_kes: number
+          business_id: string
+          created_at: string
+          fee_type: string
+          id: string
+          mpesa_receipt: string
+          note: string | null
+          paid_at: string
+          recorded_by: string
+        }
+        Insert: {
+          amount_kes: number
+          business_id: string
+          created_at?: string
+          fee_type: string
+          id?: string
+          mpesa_receipt: string
+          note?: string | null
+          paid_at?: string
+          recorded_by: string
+        }
+        Update: {
+          amount_kes?: number
+          business_id?: string
+          created_at?: string
+          fee_type?: string
+          id?: string
+          mpesa_receipt?: string
+          note?: string | null
+          paid_at?: string
+          recorded_by?: string
         }
         Relationships: []
       }
@@ -1038,6 +1086,16 @@ export interface Database {
       }
       resolve_stock_incident: {
         Args: { p_approve: boolean; p_incident_id: string; p_review_note?: string | null }
+        Returns: Json
+      }
+      record_business_payment: {
+        Args: {
+          p_business_id: string
+          p_fee_type: string
+          p_mpesa_receipt: string
+          p_note?: string | null
+          p_recorded_by: string
+        }
         Returns: Json
       }
     }

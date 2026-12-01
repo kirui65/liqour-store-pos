@@ -75,12 +75,17 @@ Deno.serve(async request => {
   if (membershipError) return respond(500, { error: 'Could not verify the cashier account.' })
   const { data: business, error: businessError } = membership
     ? await admin.from('businesses')
-      .select('status')
+      .select('status, billing_exempt, onboarding_fee_paid_at, onboarding_fee_waived_at, subscription_expires_at')
       .eq('id', membership.business_id)
       .maybeSingle()
     : { data: null, error: null }
   if (businessError) return respond(500, { error: 'Could not verify the cashier account.' })
-  if (!profile?.active || !membership?.active || membership.role !== 'cashier' || business?.status !== 'active') {
+  const billingReady = business?.billing_exempt === true || Boolean(
+    (business?.onboarding_fee_paid_at || business?.onboarding_fee_waived_at)
+    && business?.subscription_expires_at
+    && new Date(business.subscription_expires_at).getTime() > Date.now()
+  )
+  if (!profile?.active || !membership?.active || membership.role !== 'cashier' || business?.status !== 'active' || !billingReady) {
     return respond(401, { error: 'Invalid phone number or PIN.' })
   }
 

@@ -153,11 +153,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (membership?.active && !isPlatformOwner) {
         const { data: business, error: businessError } = await supabase
           .from('businesses')
-          .select('name, status')
+          .select('name, status, billing_exempt, onboarding_fee_paid_at, onboarding_fee_waived_at, subscription_expires_at')
           .eq('id', membership.business_id)
           .maybeSingle()
         if (businessError) throw businessError
-        if (business?.status !== 'active') throw new Error('This business is not active.')
+        const setupPaid = Boolean(business?.billing_exempt || business?.onboarding_fee_paid_at || business?.onboarding_fee_waived_at)
+        const subscriptionCurrent = Boolean(business?.billing_exempt || (
+          business?.subscription_expires_at && new Date(business.subscription_expires_at).getTime() > Date.now()
+        ))
+        if (business?.status !== 'active' || !setupPaid || !subscriptionCurrent) {
+          const message = business?.status !== 'active'
+            ? 'This business is currently suspended. Contact the platform owner for help.'
+            : !setupPaid
+              ? 'This business needs its KSh 2,500 onboarding fee and KSh 1,700 first month before staff can sign in. Contact the platform owner.'
+              : 'This business subscription has expired. Contact the platform owner to renew it for KSh 1,700.'
+          swalConfig.error(message)
+          await supabase.auth.signOut({ scope: 'local' })
+          return
+        }
         businessName = business.name
       } else if (!isPlatformOwner) {
         throw new Error('This account is not assigned to an active business.')

@@ -100,7 +100,7 @@ Deno.serve(async request => {
     const slug = `${slugify(businessName)}-${crypto.randomUUID().slice(0, 8)}`
     const { data: business, error: businessError } = await admin
       .from('businesses')
-      .insert({ name: businessName, slug, status: 'active' })
+      .insert({ name: businessName, slug, status: 'active', billing_exempt: false })
       .select('id, name, status')
       .single()
     if (businessError || !business) return respond(500, { error: 'Could not create the business.' })

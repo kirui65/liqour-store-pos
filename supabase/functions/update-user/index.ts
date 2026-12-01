@@ -86,11 +86,17 @@ Deno.serve(async request => {
     businessId = callerMembership!.business_id
     const { data: business, error: businessError } = await admin
       .from('businesses')
-      .select('status')
+      .select('status, billing_exempt, onboarding_fee_paid_at, onboarding_fee_waived_at, subscription_expires_at')
       .eq('id', businessId)
       .maybeSingle()
     if (businessError) return respond(500, { error: 'Could not verify this business.' })
     if (business?.status !== 'active') return respond(403, { error: 'This business account is not active.' })
+    const billingReady = business.billing_exempt || Boolean(
+      (business.onboarding_fee_paid_at || business.onboarding_fee_waived_at)
+      && business.subscription_expires_at
+      && new Date(business.subscription_expires_at).getTime() > Date.now()
+    )
+    if (!billingReady) return respond(403, { error: 'This business subscription is not current.' })
   }
 
   if (isPlatformOwner) {
