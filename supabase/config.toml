@@ -1,8 +1,8 @@
 project_id = "anjgospfqtgpuxqiwyfe"
 
 [auth]
-site_url = "http://localhost:5173"
-additional_redirect_urls = ["http://localhost:5173", "http://localhost:5173/**"]
+site_url = "https://liqour-store-pos.onrender.com"
+additional_redirect_urls = ["https://liqour-store-pos.onrender.com", "https://liqour-store-pos.onrender.com/**", "http://localhost:5173", "http://localhost:5173/**"]
 enable_signup = false
 
 [auth.sms]

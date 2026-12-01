@@ -5,6 +5,7 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 }
+const appSiteUrl = 'https://liqour-store-pos.onrender.com'
 
 function respond(status: number, body: Record<string, unknown>) {
   return new Response(JSON.stringify(body), {
@@ -21,6 +22,22 @@ function createUsername(email: string) {
 function escapeHtml(value: string) {
   return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;').replaceAll("'", '&#39;')
+}
+
+async function sendResendEmail(apiKey: string, fromEmail: string, to: string, subject: string, html: string, text: string) {
+  try {
+    const response = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ from: `Liquor Store POS <${fromEmail}>`, to: [to], subject, html, text }),
+    })
+    return response.ok
+  } catch {
+    return false
+  }
 }
 
 Deno.serve(async request => {
@@ -61,6 +78,42 @@ Deno.serve(async request => {
     return respond(400, { error: 'A valid JSON request is required.' })
   }
 
+  if (body.action === 'send_password_setup') {
+    const userId = typeof body.user_id === 'string' ? body.user_id : ''
+    if (!userId) return respond(400, { error: 'Choose a platform owner account.' })
+    const { data: targetOwner, error: targetError } = await admin
+      .from('users')
+      .select('id, name, email, active, is_platform_owner')
+      .eq('id', userId)
+      .maybeSingle()
+    if (targetError) return respond(500, { error: 'Could not verify the selected platform owner.' })
+    if (!targetOwner?.active || targetOwner.is_platform_owner !== true || !targetOwner.email) {
+      return respond(404, { error: 'The selected active platform owner was not found.' })
+    }
+
+    const { data: recovery, error: recoveryError } = await admin.auth.admin.generateLink({
+      type: 'recovery',
+      email: targetOwner.email,
+      options: { redirectTo: appSiteUrl },
+    })
+    if (recoveryError || !recovery?.properties.action_link) {
+      return respond(400, { error: recoveryError?.message ?? 'Could not create a password setup link.' })
+    }
+
+    const escapedName = escapeHtml(targetOwner.name)
+    const escapedLink = escapeHtml(recovery.properties.action_link)
+    const sent = await sendResendEmail(
+      resendApiKey,
+      resendFromEmail,
+      targetOwner.email,
+      'Set your Liquor Store POS password',
+      `<div style="font-family:Arial,sans-serif;color:#172033;line-height:1.6;max-width:560px;margin:0 auto;padding:28px 20px"><h1 style="font-size:22px">Set up your password</h1><p>Hello ${escapedName},</p><p>Use this secure link to open your platform owner account. After signing in, set your password in Account settings.</p><p style="margin:28px 0"><a href="${escapedLink}" style="display:inline-block;background:#572534;color:#fff;text-decoration:none;padding:12px 20px;border-radius:10px;font-weight:700">Open account</a></p><p style="font-size:13px;color:#64748b">If you did not request this link, you can ignore this email.</p></div>`,
+      `Hello ${targetOwner.name},\n\nUse this secure link to open your platform owner account: ${recovery.properties.action_link}\n\nAfter signing in, set your password in Account settings. If you did not request this link, you can ignore this email.`,
+    )
+    if (!sent) return respond(502, { error: 'Resend could not deliver the password setup email. Try again.' })
+    return respond(200, { sent: true, email: targetOwner.email })
+  }
+
   const name = typeof body.name === 'string' ? body.name.trim() : ''
   const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
   if (!name) return respond(400, { error: 'Enter the new owner’s full name.' })
@@ -73,7 +126,7 @@ Deno.serve(async request => {
   const { data: invited, error: inviteError } = await admin.auth.admin.generateLink({
     type: 'invite',
     email,
-    options: { data: { name, username } },
+    options: { data: { name, username }, redirectTo: appSiteUrl },
   })
   if (inviteError || !invited.user || !invited.properties.action_link) {
     return respond(400, { error: inviteError?.message ?? 'Could not create the invitation.' })
@@ -102,28 +155,16 @@ Deno.serve(async request => {
 
   const escapedName = escapeHtml(name)
   const escapedActionLink = escapeHtml(invited.properties.action_link)
-  let emailResponse: Response
-  try {
-    emailResponse = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${resendApiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        from: `Liquor Store POS <${resendFromEmail}>`,
-        to: [email],
-        subject: 'You are invited as a platform owner',
-        html: `<div style="font-family:Arial,sans-serif;color:#172033;line-height:1.6;max-width:560px;margin:0 auto;padding:28px 20px"><h1 style="font-size:22px">Platform owner invitation</h1><p>Hello ${escapedName},</p><p>You have been invited to manage Liquor Store POS as a platform owner. Platform owners can onboard businesses and manage their access.</p><p style="margin:28px 0"><a href="${escapedActionLink}" style="display:inline-block;background:#572534;color:#fff;text-decoration:none;padding:12px 20px;border-radius:10px;font-weight:700">Accept invitation</a></p><p>After accepting, you can set your password in Account settings.</p><p style="font-size:13px;color:#64748b">If you were not expecting this invitation, you can ignore this email.</p></div>`,
-        text: `Hello ${name},\n\nYou have been invited to manage Liquor Store POS as a platform owner.\n\nAccept the invitation: ${invited.properties.action_link}\n\nAfter accepting, you can set your password in Account settings. If you were not expecting this invitation, you can ignore this email.`,
-      }),
-    })
-  } catch {
-    await admin.auth.admin.deleteUser(invited.user.id)
-    return respond(502, { error: 'Resend could not deliver the invitation. The incomplete owner account was removed.' })
-  }
+  const sent = await sendResendEmail(
+    resendApiKey,
+    resendFromEmail,
+    email,
+    'You are invited as a platform owner',
+    `<div style="font-family:Arial,sans-serif;color:#172033;line-height:1.6;max-width:560px;margin:0 auto;padding:28px 20px"><h1 style="font-size:22px">Platform owner invitation</h1><p>Hello ${escapedName},</p><p>You have been invited to manage Liquor Store POS as a platform owner. Platform owners can onboard businesses and manage their access.</p><p style="margin:28px 0"><a href="${escapedActionLink}" style="display:inline-block;background:#572534;color:#fff;text-decoration:none;padding:12px 20px;border-radius:10px;font-weight:700">Accept invitation</a></p><p>After accepting, you can set your password in Account settings.</p><p style="font-size:13px;color:#64748b">If you were not expecting this invitation, you can ignore this email.</p></div>`,
+    `Hello ${name},\n\nYou have been invited to manage Liquor Store POS as a platform owner.\n\nAccept the invitation: ${invited.properties.action_link}\n\nAfter accepting, you can set your password in Account settings. If you were not expecting this invitation, you can ignore this email.`,
+  )
 
-  if (!emailResponse.ok) {
+  if (!sent) {
     await admin.auth.admin.deleteUser(invited.user.id)
     return respond(502, { error: 'Resend could not deliver the invitation. The incomplete owner account was removed.' })
   }

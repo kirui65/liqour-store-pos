@@ -80,6 +80,7 @@ export function BusinessOnboardingManager() {
   const [saving, setSaving] = useState(false);
   const [staffSaving, setStaffSaving] = useState(false);
   const [ownerSaving, setOwnerSaving] = useState(false);
+  const [ownerLinkSendingId, setOwnerLinkSendingId] = useState<string | null>(null);
   const [accountSaving, setAccountSaving] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [statusBusinessId, setStatusBusinessId] = useState<string | null>(null);
@@ -302,6 +303,25 @@ export function BusinessOnboardingManager() {
     }
   };
 
+  const sendOwnerPasswordSetup = async (owner: User) => {
+    setOwnerLinkSendingId(owner.id);
+    setError('');
+    setSuccess('');
+    try {
+      const { data, error: invokeError } = await supabase.functions.invoke<{ sent: boolean; email: string }>(
+        'create-platform-owner',
+        { body: { action: 'send_password_setup', user_id: owner.id } },
+      );
+      if (invokeError) throw invokeError;
+      if (!data?.sent) throw new Error('The email service did not confirm the password setup message.');
+      setSuccess(`Password setup email sent to ${data.email}.`);
+    } catch (sendError) {
+      setError(await getFunctionErrorMessage(sendError));
+    } finally {
+      setOwnerLinkSendingId(null);
+    }
+  };
+
   const toggleBusinessStatus = async (business: BusinessRow) => {
     const nextStatus: BusinessStatus = business.status === 'active' ? 'suspended' : 'active';
     const action = nextStatus === 'suspended' ? 'Stop POS' : 'Resume POS';
@@ -365,12 +385,17 @@ export function BusinessOnboardingManager() {
             ) : (
               <ul className="divide-y divide-slate-100">
                 {staffAccounts.filter(account => account.isPlatformOwner).map(owner => (
-                  <li key={owner.id} className="flex items-center justify-between gap-4 px-5 py-4 sm:px-6">
+                  <li key={owner.id} className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
                     <div className="min-w-0">
                       <p className="truncate font-semibold text-slate-900">{owner.name}</p>
                       <p className="truncate text-sm text-slate-500">{owner.email}</p>
                     </div>
-                    <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${owner.active ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>{owner.active ? 'Active' : 'Inactive'}</span>
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
+                      <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${owner.active ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>{owner.active ? 'Active' : 'Inactive'}</span>
+                      <button type="button" onClick={() => void sendOwnerPasswordSetup(owner)} disabled={!owner.active || ownerLinkSendingId === owner.id} className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">
+                        <Mail className="h-3.5 w-3.5" /> {ownerLinkSendingId === owner.id ? 'Sending…' : 'Send setup link'}
+                      </button>
+                    </div>
                   </li>
                 ))}
               </ul>
