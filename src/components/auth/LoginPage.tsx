@@ -9,19 +9,38 @@ const ONBOARDING_WHATSAPP_URL = `https://wa.me/254725510204?text=${encodeURIComp
 )}`;
 
 export function LoginPage() {
-  const { signIn, signInWithPin, loading } = useAuth();
+  const { signIn, signInWithPin, requestPlatformOwnerOtp, verifyPlatformOwnerOtp, loading } = useAuth();
   const [mode, setMode] = useState<LoginMode>('cashier');
+  const [ownerOtpMode, setOwnerOtpMode] = useState(false);
+  const [otpSent, setOtpSent] = useState(false);
+  const [otpSending, setOtpSending] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [phone, setPhone] = useState('');
   const [pin, setPin] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [emailOtp, setEmailOtp] = useState('');
+
+  const requestOtp = async () => {
+    setOtpSending(true);
+    try {
+      await requestPlatformOwnerOtp(email);
+      setOtpSent(true);
+    } catch {
+      // AuthContext shows a user-friendly error message.
+    } finally {
+      setOtpSending(false);
+    }
+  };
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     try {
       if (mode === 'cashier') await signInWithPin(phone, pin);
-      else await signIn(email.trim(), password);
+      else if (ownerOtpMode) {
+        if (!otpSent) await requestOtp();
+        else await verifyPlatformOwnerOtp(email, emailOtp);
+      } else await signIn(email.trim(), password);
     } catch {
       // AuthContext shows a user-friendly error message.
     }
@@ -47,6 +66,17 @@ export function LoginPage() {
               Admin / manager
             </button>
           </div>
+
+          {mode === 'admin' && (
+            <div className="mb-5 grid grid-cols-2 gap-2 rounded-xl bg-gray-100 p-1">
+              <button type="button" onClick={() => { setOwnerOtpMode(false); setOtpSent(false); setEmailOtp(''); }} aria-pressed={!ownerOtpMode} className={`rounded-lg px-3 py-2 text-sm font-semibold ${!ownerOtpMode ? 'bg-white text-amber-900 shadow-sm' : 'text-gray-600'}`}>
+                Email &amp; password
+              </button>
+              <button type="button" onClick={() => { setOwnerOtpMode(true); setOtpSent(false); setEmailOtp(''); }} aria-pressed={ownerOtpMode} className={`rounded-lg px-3 py-2 text-sm font-semibold ${ownerOtpMode ? 'bg-white text-amber-900 shadow-sm' : 'text-gray-600'}`}>
+                Platform owner code
+              </button>
+            </div>
+          )}
 
           <form onSubmit={handleSubmit} className="space-y-5">
             {mode === 'cashier' ? (
@@ -76,23 +106,45 @@ export function LoginPage() {
                     <input id="admin-email" type="email" autoComplete="username" required value={email} onChange={event => setEmail(event.target.value)} className="input h-11 pl-10" placeholder="Enter your email" />
                   </div>
                 </div>
-                <div>
-                  <label htmlFor="admin-password" className="mb-2 block text-sm font-semibold text-gray-700">Account password</label>
-                  <div className="relative">
-                    <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
-                    <input id="admin-password" type={showPassword ? 'text' : 'password'} autoComplete="current-password" required value={password} onChange={event => setPassword(event.target.value)} className="input h-11 pl-10 pr-12" placeholder="Enter your password" />
-                    <button type="button" onClick={() => setShowPassword(value => !value)} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600" aria-label={showPassword ? 'Hide password' : 'Show password'}>
-                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
+                {ownerOtpMode ? (
+                  <>
+                    {otpSent && <p role="status" className="rounded-xl bg-emerald-50 px-3 py-2.5 text-sm text-emerald-800">If this is an active platform owner account, a sign-in code will arrive shortly.</p>}
+                    {otpSent ? (
+                      <div>
+                        <label htmlFor="owner-email-otp" className="mb-2 block text-sm font-semibold text-gray-700">Email sign-in code</label>
+                        <div className="relative">
+                          <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
+                          <input id="owner-email-otp" type="text" inputMode="numeric" autoComplete="one-time-code" required value={emailOtp} onChange={event => setEmailOtp(event.target.value.replace(/\s/g, '').slice(0, 12))} className="input h-11 pl-10 text-center tracking-[0.35em]" placeholder="Enter code" />
+                        </div>
+                      </div>
+                    ) : <p className="text-xs leading-5 text-gray-500">We’ll email a one-time code to active platform owner accounts.</p>}
+                  </>
+                ) : (
+                  <div>
+                    <label htmlFor="admin-password" className="mb-2 block text-sm font-semibold text-gray-700">Account password</label>
+                    <div className="relative">
+                      <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
+                      <input id="admin-password" type={showPassword ? 'text' : 'password'} autoComplete="current-password" required value={password} onChange={event => setPassword(event.target.value)} className="input h-11 pl-10 pr-12" placeholder="Enter your password" />
+                      <button type="button" onClick={() => setShowPassword(value => !value)} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600" aria-label={showPassword ? 'Hide password' : 'Show password'}>
+                        {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
                   </div>
-                </div>
+                )}
               </>
             )}
 
-            <button type="submit" disabled={loading || (mode === 'cashier' && pin.length !== 6)} className="btn btn-primary h-11 w-full font-semibold shadow-md disabled:cursor-not-allowed disabled:opacity-50">
-              {loading ? 'Signing in…' : mode === 'cashier' ? 'Sign in with PIN' : 'Sign in'}
+            <button type="submit" disabled={loading || otpSending || (mode === 'cashier' && pin.length !== 6)} className="btn btn-primary h-11 w-full font-semibold shadow-md disabled:cursor-not-allowed disabled:opacity-50">
+              {loading || otpSending ? (otpSent ? 'Verifying…' : 'Sending code…') : mode === 'cashier' ? 'Sign in with PIN' : ownerOtpMode ? otpSent ? 'Verify code and sign in' : 'Email me a sign-in code' : 'Sign in'}
             </button>
           </form>
+
+          {mode === 'admin' && ownerOtpMode && otpSent && (
+            <div className="mt-3 flex justify-between text-sm">
+              <button type="button" onClick={() => { setOtpSent(false); setEmailOtp(''); }} className="font-semibold text-gray-600 hover:text-gray-900">Change email</button>
+              <button type="button" onClick={() => void requestOtp()} disabled={otpSending} className="font-semibold text-amber-800 hover:text-amber-900 disabled:opacity-50">Resend code</button>
+            </div>
+          )}
 
           <section className="relative mt-7 overflow-hidden rounded-2xl border border-amber-200 bg-gradient-to-br from-white via-amber-50 to-orange-50 p-5 shadow-sm sm:p-6" aria-labelledby="business-onboarding-title">
             <div aria-hidden="true" className="absolute -right-9 -top-10 h-28 w-28 rounded-full bg-amber-100/70" />

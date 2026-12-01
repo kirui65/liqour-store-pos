@@ -5,6 +5,7 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { AppProvider, useApp } from './context/SupabaseAppContext';
 import { LoginPage } from './components/auth/LoginPage';
 import { Header } from './components/layout/Header';
+import { supabase } from './lib/supabase';
 const POSTerminal = lazy(() => import('./components/pos/POSTerminal').then(module => ({ default: module.POSTerminal })));
 const TransactionsManager = lazy(() => import('./components/transactions/TransactionsManager').then(module => ({ default: module.TransactionsManager })));
 const InventoryManager = lazy(() => import('./components/inventory/InventoryManager').then(module => ({ default: module.InventoryManager })));
@@ -42,6 +43,7 @@ function AppContent() {
   const { user, profile, loading } = useAuth();
   const { state } = useApp();
   const [currentView, setCurrentView] = useState('pos');
+  const [passwordSetupRequired, setPasswordSetupRequired] = useState(() => new URLSearchParams(window.location.search).get('password_setup') === '1');
   const userId = user?.id;
   const [lockedUserId, setLockedUserId] = useState<string | null>(() => sessionStorage.getItem(SESSION_LOCK_STORAGE_KEY));
   const sessionLocked = Boolean(userId && lockedUserId === userId);
@@ -90,6 +92,8 @@ function AppContent() {
       window.removeEventListener('touchstart', resetIdleTimer);
     };
   }, [userId, loading, sessionLocked]);
+
+  if (passwordSetupRequired) return <PasswordSetupScreen onComplete={() => setPasswordSetupRequired(false)} />;
 
   // The first login has no authenticated UI to preserve behind a transition overlay.
   if (!user && loading) {
@@ -188,12 +192,71 @@ function AppContent() {
   );
 }
 
+function PasswordSetupScreen({ onComplete }: { onComplete: () => void }) {
+  const { user, loading } = useAuth();
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  const handleSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    setError('');
+    if (password.length < 8) {
+      setError('Use a password with at least 8 characters.');
+      return;
+    }
+    if (password !== confirmPassword) {
+      setError('The passwords do not match.');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const { error: passwordError } = await supabase.auth.updateUser({ password });
+      if (passwordError) throw passwordError;
+      window.history.replaceState({}, document.title, window.location.pathname);
+      onComplete();
+    } catch (submitError) {
+      setError(submitError instanceof Error ? submitError.message : 'Could not update your password. Request a new reset link and try again.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (loading) {
+    return <div className="min-h-screen bg-gray-50 flex items-center justify-center"><div className="animate-spin rounded-full h-12 w-12 border-b-2 border-amber-600" /></div>;
+  }
+  if (!user) return <LoginPage />;
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-stone-50 via-amber-50 to-orange-50 flex items-center justify-center p-4">
+      <form onSubmit={handleSubmit} className="w-full max-w-md rounded-3xl bg-white p-7 shadow-xl">
+        <div className="mb-6 text-center">
+          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-900 text-white"><Lock className="h-6 w-6" /></div>
+          <h1 className="text-2xl font-bold text-gray-950">Set a new password</h1>
+          <p className="mt-2 text-sm text-gray-600">Choose a password with at least 8 characters for your platform owner account.</p>
+        </div>
+        <label htmlFor="password-setup-new" className="mb-2 block text-sm font-semibold text-gray-700">New password</label>
+        <input id="password-setup-new" type="password" autoComplete="new-password" minLength={8} required value={password} onChange={event => setPassword(event.target.value)} className="input mb-4 h-11 w-full" />
+        <label htmlFor="password-setup-confirm" className="mb-2 block text-sm font-semibold text-gray-700">Confirm new password</label>
+        <input id="password-setup-confirm" type="password" autoComplete="new-password" minLength={8} required value={confirmPassword} onChange={event => setConfirmPassword(event.target.value)} className="input h-11 w-full" />
+        {error && <p role="alert" className="mt-4 rounded-xl bg-rose-50 px-3 py-2.5 text-sm text-rose-800">{error}</p>}
+        <button type="submit" disabled={saving} className="btn btn-primary mt-5 h-11 w-full font-semibold disabled:opacity-60">{saving ? 'Saving password…' : 'Save password'}</button>
+        <div className="mt-5 flex items-center justify-center gap-2 text-xs text-gray-400"><Wine className="h-4 w-4" /> Liquor Store POS</div>
+      </form>
+    </div>
+  );
+}
+
 function SessionLockScreen({ onUnlock }: { onUnlock: () => void }) {
-  const { user, profile, signIn, signInWithPin, signOut } = useAuth();
+  const { user, profile, signIn, signInWithPin, requestPlatformOwnerOtp, verifyPlatformOwnerOtp, signOut } = useAuth();
   const [email, setEmail] = useState(user?.email || '');
   const [phone, setPhone] = useState(profile?.phone || user?.phone || '');
   const [password, setPassword] = useState('');
   const [pin, setPin] = useState('');
+  const [emailOtp, setEmailOtp] = useState('');
+  const [otpSent, setOtpSent] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const isCashier = profile?.role === 'cashier';
@@ -208,12 +271,21 @@ function SessionLockScreen({ onUnlock }: { onUnlock: () => void }) {
     setError('');
     try {
       if (isCashier) await signInWithPin(phone, pin);
+      else if (profile?.isPlatformOwner && !otpSent) {
+        await requestPlatformOwnerOtp(email);
+        setOtpSent(true);
+        return;
+      } else if (profile?.isPlatformOwner) await verifyPlatformOwnerOtp(email, emailOtp);
       else await signIn(email.trim(), password);
       setPassword('');
       setPin('');
       onUnlock();
     } catch {
-      setError(isCashier ? 'Sign-in failed. Check the cashier phone number and PIN, then try again.' : 'Sign-in failed. Check your account email and password, then try again.');
+      setError(isCashier
+        ? 'Sign-in failed. Check the cashier phone number and PIN, then try again.'
+        : profile?.isPlatformOwner
+          ? otpSent ? 'That code could not unlock the account. Check it and try again.' : 'Could not send a sign-in code. Try again shortly.'
+          : 'Sign-in failed. Check your account email and password, then try again.');
     } finally {
       setBusy(false);
     }
@@ -250,6 +322,17 @@ function SessionLockScreen({ onUnlock }: { onUnlock: () => void }) {
             <label htmlFor="lock-pin" className="mb-1.5 block text-sm font-medium text-gray-700">Six-digit cashier PIN</label>
             <input id="lock-pin" type="password" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required value={pin} onChange={event => setPin(event.target.value.replace(/\D/g, '').slice(0, 6))} className="input w-full text-center text-xl tracking-[0.5em]" />
           </>
+        ) : profile?.isPlatformOwner ? (
+          <>
+            <label htmlFor="lock-owner-email" className="mb-1.5 block text-sm font-medium text-gray-700">Platform owner email</label>
+            <input id="lock-owner-email" type="email" autoComplete="email" readOnly value={email} className="input mb-4 w-full bg-gray-100" />
+            {otpSent ? (
+              <>
+                <label htmlFor="lock-owner-otp" className="mb-1.5 block text-sm font-medium text-gray-700">Email sign-in code</label>
+                <input id="lock-owner-otp" type="text" inputMode="numeric" autoComplete="one-time-code" required value={emailOtp} onChange={event => setEmailOtp(event.target.value.replace(/\s/g, '').slice(0, 12))} className="input w-full text-center tracking-[0.35em]" />
+              </>
+            ) : <p className="text-sm text-gray-500">Send a one-time code to your email to unlock the account.</p>}
+          </>
         ) : (
           <>
             <label htmlFor="lock-email" className="mb-1.5 block text-sm font-medium text-gray-700">Account email</label>
@@ -260,8 +343,9 @@ function SessionLockScreen({ onUnlock }: { onUnlock: () => void }) {
         )}
         {error && <p role="alert" className="mt-3 text-sm font-medium text-red-700">{error}</p>}
         <button type="submit" disabled={busy} className="btn btn-primary mt-5 w-full disabled:opacity-60">
-          {busy ? 'Signing in…' : isCashier ? 'Unlock POS' : 'Unlock account'}
+          {busy ? 'Please wait…' : isCashier ? 'Unlock POS' : profile?.isPlatformOwner ? otpSent ? 'Verify code and unlock' : 'Email me an unlock code' : 'Unlock account'}
         </button>
+        {profile?.isPlatformOwner && otpSent && <button type="button" onClick={() => { setBusy(true); void requestPlatformOwnerOtp(email).catch(() => undefined).finally(() => setBusy(false)); }} disabled={busy} className="mt-3 w-full rounded-xl px-4 py-2 text-sm font-semibold text-amber-800 hover:bg-amber-50 disabled:opacity-60">Resend code</button>}
         <button type="button" onClick={() => void handleSwitchAccount()} disabled={busy} className="mt-3 w-full rounded-xl px-4 py-2 text-sm font-semibold text-gray-600 hover:bg-gray-100 disabled:opacity-60">
           Sign out and switch account
         </button>

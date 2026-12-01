@@ -12,6 +12,8 @@ interface AuthContextType {
   session: Session | null
   loading: boolean
   signIn: (email: string, password: string) => Promise<void>
+  requestPlatformOwnerOtp: (email: string) => Promise<void>
+  verifyPlatformOwnerOtp: (email: string, token: string) => Promise<void>
   signInWithPin: (phone: string, pin: string) => Promise<string>
   signOut: () => Promise<void>
   updateProfile: (updates: Partial<User>) => Promise<void>
@@ -201,6 +203,52 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }
 
+  async function requestPlatformOwnerOtp(email: string) {
+    const normalizedEmail = email.trim().toLowerCase()
+    const { data, error } = await supabase.functions.invoke('create-platform-owner', {
+      body: { action: 'send_login_otp', email: normalizedEmail },
+    })
+    if (error) {
+      const message = await getFunctionErrorMessage(error, 'Could not request a sign-in code.')
+      swalConfig.error(message)
+      throw error
+    }
+    if (data?.error) {
+      swalConfig.error(data.error)
+      throw new Error(data.error)
+    }
+  }
+
+  async function verifyPlatformOwnerOtp(email: string, token: string) {
+    setLoading(true)
+    const normalizedEmail = email.trim().toLowerCase()
+    try {
+      const { data, error } = await supabase.auth.verifyOtp({
+        email: normalizedEmail,
+        token: token.trim(),
+        type: 'magiclink',
+      })
+      if (error) throw error
+      if (!data.user) throw new Error('The sign-in code did not return an account.')
+
+      const { data: owner, error: ownerError } = await supabase
+        .from('users')
+        .select('active, is_platform_owner')
+        .eq('id', data.user.id)
+        .maybeSingle()
+      if (ownerError) throw ownerError
+      if (!owner?.active || owner.is_platform_owner !== true) {
+        await supabase.auth.signOut({ scope: 'local' })
+        throw new Error('This code is not valid for an active platform owner account.')
+      }
+    } catch (error) {
+      setLoading(false)
+      const message = getAuthErrorMessage(getErrorMessage(error))
+      swalConfig.error(message === 'An unexpected error occurred. Please try again.' ? getErrorMessage(error) : message)
+      throw error
+    }
+  }
+
   async function signInWithPin(phone: string, pin: string) {
     setLoading(true)
     try {
@@ -279,6 +327,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     session,
     loading,
     signIn,
+    requestPlatformOwnerOtp,
+    verifyPlatformOwnerOtp,
     signInWithPin,
     signOut,
     updateProfile,
