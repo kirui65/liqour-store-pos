@@ -79,6 +79,7 @@ export function BusinessOnboardingManager() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [staffSaving, setStaffSaving] = useState(false);
+  const [ownerSaving, setOwnerSaving] = useState(false);
   const [accountSaving, setAccountSaving] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [statusBusinessId, setStatusBusinessId] = useState<string | null>(null);
@@ -88,6 +89,8 @@ export function BusinessOnboardingManager() {
   const [staffBusiness, setStaffBusiness] = useState<BusinessRow | null>(null);
   const [form, setForm] = useState(emptyForm);
   const [staffForm, setStaffForm] = useState(emptyStaffForm);
+  const [ownerName, setOwnerName] = useState('');
+  const [ownerEmail, setOwnerEmail] = useState('');
   const [accountName, setAccountName] = useState('');
   const [accountUsername, setAccountUsername] = useState('');
   const [accountEmail, setAccountEmail] = useState('');
@@ -274,6 +277,31 @@ export function BusinessOnboardingManager() {
     }
   };
 
+  const handleOwnerInviteSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!profile?.isPlatformOwner) return;
+    setOwnerSaving(true);
+    setError('');
+    setSuccess('');
+    try {
+      const { data, error: invokeError } = await supabase.functions.invoke<{
+        owner: { name: string; email: string };
+      }>('create-platform-owner', {
+        body: { name: ownerName.trim(), email: ownerEmail.trim() },
+      });
+      if (invokeError) throw invokeError;
+      if (!data?.owner) throw new Error('The invitation service returned no owner account.');
+      setSuccess(`Invitation sent to ${data.owner.name} (${data.owner.email}). After accepting it, they can set a password in Account settings.`);
+      setOwnerName('');
+      setOwnerEmail('');
+      await loadBusinesses();
+    } catch (inviteError) {
+      setError(await getFunctionErrorMessage(inviteError));
+    } finally {
+      setOwnerSaving(false);
+    }
+  };
+
   const toggleBusinessStatus = async (business: BusinessRow) => {
     const nextStatus: BusinessStatus = business.status === 'active' ? 'suspended' : 'active';
     const action = nextStatus === 'suspended' ? 'Stop POS' : 'Resume POS';
@@ -323,6 +351,48 @@ export function BusinessOnboardingManager() {
 
         {error && <div role="alert" className="flex items-start gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /><span>{error}</span></div>}
         {success && <div role="status" className="flex items-start gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800"><ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" /><span>{success}</span></div>}
+
+        <section className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(320px,0.85fr)]">
+          <div className="rounded-3xl border border-slate-200 bg-white shadow-sm">
+            <div className="border-b border-slate-100 p-5 sm:p-6">
+              <h2 className="text-lg font-bold text-slate-950">Platform owner accounts</h2>
+              <p className="mt-1 text-sm text-slate-500">{staffAccounts.filter(account => account.isPlatformOwner).length} accounts with platform-wide access.</p>
+            </div>
+            {loading ? (
+              <div className="flex min-h-32 items-center justify-center"><div className="h-8 w-8 animate-spin rounded-full border-4 border-amber-600 border-t-transparent" /></div>
+            ) : staffAccounts.filter(account => account.isPlatformOwner).length === 0 ? (
+              <p className="px-6 py-8 text-sm text-slate-500">No platform owner accounts were found.</p>
+            ) : (
+              <ul className="divide-y divide-slate-100">
+                {staffAccounts.filter(account => account.isPlatformOwner).map(owner => (
+                  <li key={owner.id} className="flex items-center justify-between gap-4 px-5 py-4 sm:px-6">
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold text-slate-900">{owner.name}</p>
+                      <p className="truncate text-sm text-slate-500">{owner.email}</p>
+                    </div>
+                    <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${owner.active ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>{owner.active ? 'Active' : 'Inactive'}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <form onSubmit={handleOwnerInviteSubmit} className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+            <h2 className="text-lg font-bold text-slate-950">Invite a platform owner</h2>
+            <p className="mt-1 text-sm leading-6 text-slate-500">They’ll receive an invitation email to accept the account, then can set a password in Account settings.</p>
+            <div className="mt-5 space-y-4">
+              <label className="block text-sm font-medium text-slate-700">Full name
+                <input required value={ownerName} onChange={event => setOwnerName(event.target.value)} className="input mt-1.5 w-full" autoComplete="name" />
+              </label>
+              <label className="block text-sm font-medium text-slate-700">Email address
+                <span className="relative mt-1.5 block"><Mail className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><input required type="email" value={ownerEmail} onChange={event => setOwnerEmail(event.target.value)} className="input w-full pl-10" autoComplete="email" /></span>
+              </label>
+              <button type="submit" disabled={ownerSaving || loading} className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-slate-950 px-4 text-sm font-bold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60">
+                <UserRoundPlus className="h-4 w-4" /> {ownerSaving ? 'Sending invitation…' : 'Send owner invitation'}
+              </button>
+            </div>
+          </form>
+        </section>
 
         <section className="grid gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(320px,0.8fr)]">
           <div className="rounded-3xl border border-slate-200 bg-white shadow-sm">
