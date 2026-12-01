@@ -55,6 +55,7 @@ export interface Database {
           created_at: string
           fee_type: string
           id: string
+          lipwa_payment_attempt_id: string | null
           mpesa_receipt: string
           note: string | null
           paid_at: string
@@ -66,6 +67,7 @@ export interface Database {
           created_at?: string
           fee_type: string
           id?: string
+          lipwa_payment_attempt_id?: string | null
           mpesa_receipt: string
           note?: string | null
           paid_at?: string
@@ -77,6 +79,7 @@ export interface Database {
           created_at?: string
           fee_type?: string
           id?: string
+          lipwa_payment_attempt_id?: string | null
           mpesa_receipt?: string
           note?: string | null
           paid_at?: string
@@ -509,6 +512,7 @@ export interface Database {
           id: string
           invoice_number: string
           items: Json
+          lipwa_payment_attempt_id: string | null
           notes: string | null
           payment_method: string | null
           receipt_number: string | null
@@ -534,6 +538,7 @@ export interface Database {
           id?: string
           invoice_number: string
           items: Json
+          lipwa_payment_attempt_id?: string | null
           notes?: string | null
           payment_method?: string | null
           receipt_number?: string | null
@@ -559,6 +564,7 @@ export interface Database {
           id?: string
           invoice_number?: string
           items?: Json
+          lipwa_payment_attempt_id?: string | null
           notes?: string | null
           payment_method?: string | null
           receipt_number?: string | null

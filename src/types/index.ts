@@ -293,6 +293,7 @@ export interface Sale {
   notes?: string;
   ageVerified?: boolean;
   shiftId?: string;
+  lipwaPaymentAttemptId?: string;
   appliedDiscounts?: AppliedDiscount[];
   freeGifts?: CartItem[];
 }

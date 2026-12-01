@@ -5,6 +5,7 @@ import { useApp, checkDiscountEligibility, useInvoiceGeneration } from '../../co
 import { useAuth } from '../../context/AuthContext';
 import { ReceiptPrint } from './ReceiptPrint';
 import { cashierShiftsService, salesService, customersService, productsService } from '../../lib/services';
+import { supabase } from '../../lib/supabase';
 import { swalConfig } from '../../lib/sweetAlert';
 import { preparePaymentSound } from '../../lib/paymentSound';
 import { CashierPinModal } from '../auth/CashierPinModal';
@@ -42,6 +43,11 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
   const isPrivilegedUser = profile?.role === 'admin' || profile?.role === 'manager';
   const generateInvoice = useInvoiceGeneration();
   const [paymentMethod, setPaymentMethod] = useState<AcceptedPaymentMethod>('cash');
+  const [mpesaPhone, setMpesaPhone] = useState('');
+  const [lipwaAttemptId, setLipwaAttemptId] = useState<string | null>(null);
+  const [lipwaStatus, setLipwaStatus] = useState<'idle' | 'pending' | 'succeeded' | 'failed'>('idle');
+  const [lipwaMessage, setLipwaMessage] = useState('');
+  const [lipwaReceipt, setLipwaReceipt] = useState('');
   const [amountPaid, setAmountPaid] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
   const [showReceipt, setShowReceipt] = useState(false);
@@ -67,6 +73,11 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
   useEffect(() => {
     if (isOpen) {
       setAmountPaid('');
+      setMpesaPhone(profile?.phone || user?.phone || '');
+      setLipwaAttemptId(null);
+      setLipwaStatus('idle');
+      setLipwaMessage('');
+      setLipwaReceipt('');
       setIsProcessing(false);
       setShowReceipt(false);
       setCompletedSale(null);
@@ -77,7 +88,47 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
       setCheckoutStep('review');
       setPaymentMethod('cash');
     }
-  }, [isOpen]);
+  }, [isOpen, profile?.phone, user?.phone]);
+
+  useEffect(() => {
+    if (!isOpen || paymentMethod !== 'mpesa' || !lipwaAttemptId || lipwaStatus !== 'pending') return;
+    let stopped = false;
+    let timer: number | undefined;
+    const checkPayment = async () => {
+      try {
+        const { data, error } = await supabase.functions.invoke<{
+          status: 'pending' | 'succeeded' | 'failed';
+          mpesa_receipt?: string | null;
+          error?: string;
+        }>('check-lipwa-payment', { body: { attempt_id: lipwaAttemptId } });
+        if (error) throw error;
+        if (data?.error) throw new Error(data.error);
+        if (stopped) return;
+        if (data?.status === 'succeeded') {
+          setLipwaStatus('succeeded');
+          setLipwaReceipt(data.mpesa_receipt || '');
+          setLipwaMessage(data.mpesa_receipt
+            ? `Payment confirmed · M-Pesa receipt ${data.mpesa_receipt}. Complete the sale to print the receipt.`
+            : 'Payment confirmed. Complete the sale to print the receipt.');
+        } else if (data?.status === 'failed') {
+          setLipwaStatus('failed');
+          setLipwaMessage('Lipwa reported that payment did not complete. Send a new prompt to retry.');
+        } else {
+          timer = window.setTimeout(checkPayment, 3500);
+        }
+      } catch (error) {
+        if (!stopped) {
+          setLipwaMessage(error instanceof Error ? error.message : 'Could not check Lipwa payment status.');
+          timer = window.setTimeout(checkPayment, 5000);
+        }
+      }
+    };
+    timer = window.setTimeout(checkPayment, 2500);
+    return () => {
+      stopped = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [isOpen, paymentMethod, lipwaAttemptId, lipwaStatus]);
 
   // Check for applicable automatic discounts
   useEffect(() => {
@@ -162,6 +213,12 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
     if (requiresAgeVerification && !ageVerified) return false;
     
     if (paymentMethod === 'cash') return Boolean(amountPaid && parseFloat(amountPaid) >= total);
+    if (paymentMethod === 'mpesa') {
+      const phone = mpesaPhone.trim().replace(/[\s()-]/g, '');
+      return /^\+?(?:254|0)(?:7|1)\d{8}$/.test(phone)
+        && Math.abs(total - Math.round(total)) < 0.0001
+        && Math.round(total) >= 10;
+    }
     return paymentMethod === 'mpesa' || paymentMethod === 'bank';
   };
 
@@ -209,6 +266,8 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
     const cashierName = state.currentUser?.name || profile?.name || profile?.phone || user?.phone || 'Unknown';
     const activeTable = state.salesTabs.find(tab => tab.id === state.activeSalesTab);
     const playSuccessSound = preparePaymentSound();
+    let providerConfirmed = paymentMethod === 'mpesa' && lipwaStatus === 'succeeded';
+    let providerReceipt = lipwaReceipt;
     setIsProcessing(true);
     
     try {
@@ -219,8 +278,58 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
         return;
       }
 
-      // Simulate payment processing
-      await new Promise(resolve => setTimeout(resolve, 2000));
+      let paidLipwaAttemptId: string | undefined;
+      if (paymentMethod === 'mpesa') {
+        if (!lipwaAttemptId || lipwaStatus === 'failed') {
+          const { data, error } = await supabase.functions.invoke<{
+            started: boolean;
+            attempt_id: string;
+            message?: string;
+            error?: string;
+          }>('start-lipwa-payment', {
+            body: {
+              payment_kind: 'pos',
+              amount_kes: Math.round(total),
+              phone_number: mpesaPhone.trim(),
+            },
+          });
+          if (error) throw error;
+          if (data?.error) throw new Error(data.error);
+          if (!data?.started || !data.attempt_id) throw new Error('Lipwa did not start the M-Pesa prompt.');
+          setLipwaAttemptId(data.attempt_id);
+          setLipwaStatus('pending');
+          setLipwaMessage(data.message || 'M-Pesa prompt sent. Approve it on the phone to continue.');
+          setIsProcessing(false);
+          return;
+        }
+
+        const { data, error } = await supabase.functions.invoke<{
+          status: 'pending' | 'succeeded' | 'failed';
+          mpesa_receipt?: string | null;
+          error?: string;
+        }>('check-lipwa-payment', { body: { attempt_id: lipwaAttemptId } });
+        if (error) throw error;
+        if (data?.error) throw new Error(data.error);
+        if (data?.status !== 'succeeded') {
+          if (data?.status === 'failed') {
+            setLipwaStatus('failed');
+            setLipwaMessage('Lipwa reported that payment did not complete. Send a new prompt to retry.');
+          } else {
+            setLipwaStatus('pending');
+            setLipwaMessage('Payment is still pending. Approve the M-Pesa prompt on the phone.');
+          }
+          setIsProcessing(false);
+          return;
+        }
+        setLipwaStatus('succeeded');
+        providerConfirmed = true;
+        providerReceipt = data.mpesa_receipt || providerReceipt;
+        setLipwaReceipt(providerReceipt);
+        setLipwaMessage(providerReceipt
+          ? `Payment confirmed · M-Pesa receipt ${providerReceipt}. Completing the sale…`
+          : 'Payment confirmed. Completing the sale…');
+        paidLipwaAttemptId = lipwaAttemptId;
+      }
 
       const invoiceNumber = await generateInvoice();
       
@@ -235,6 +344,7 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
         taxAmount,
         total,
         paymentMethod,
+        lipwaPaymentAttemptId: paidLipwaAttemptId,
         status: 'completed',
         cashier: cashierName,
         cashierId: user?.id,
@@ -265,6 +375,10 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
       }
 
       dispatch({ type: 'CLEAR_CART' });
+      setLipwaAttemptId(null);
+      setLipwaStatus('idle');
+      setLipwaMessage('');
+      setLipwaReceipt('');
       
       setCompletedSale(savedSale);
       onComplete(savedSale);
@@ -276,7 +390,9 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
     } catch (error) {
       console.error('Payment processing error:', error);
       setIsProcessing(false);
-      swalConfig.error(checkoutFailureMessage(error));
+      swalConfig.error(providerConfirmed
+        ? `Lipwa confirmed the payment${providerReceipt ? ` (${providerReceipt})` : ''}, but the sale could not be saved. Do not send another prompt. Ask a manager to verify the payment and complete or refund the sale.`
+        : checkoutFailureMessage(error));
     }
   };
 
@@ -301,7 +417,7 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
               </h2>
               <button
                 onClick={onClose}
-                disabled={isProcessing}
+                disabled={isProcessing || lipwaStatus === 'pending' || lipwaStatus === 'succeeded'}
                 className="text-gray-400 hover:text-gray-600 p-2 rounded-xl hover:bg-gray-100 transition-colors disabled:opacity-50"
               >
                 <X className="h-6 w-6" />
@@ -573,7 +689,7 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
                     <button
                       key={id}
                       onClick={() => setPaymentMethod(id)}
-                      disabled={isProcessing}
+                      disabled={isProcessing || ((lipwaStatus === 'pending' || lipwaStatus === 'succeeded') && id !== 'mpesa')}
                       className={`flex flex-col items-center space-y-2 p-4 rounded-2xl border-2 transition-all ${
                         paymentMethod === id
                           ? 'border-amber-500 bg-amber-50 text-amber-700'
@@ -633,7 +749,28 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
                   <h3 className={`font-semibold text-gray-900 mb-4 ${isTouchMode ? 'text-lg' : 'text-base'}`}>
                     {paymentMethod === 'mpesa' ? 'M-Pesa Payment' : 'Bank Payment'}
                   </h3>
-                  <p className="text-sm text-gray-600">Confirm the payment has been received before completing this sale.</p>
+                  {paymentMethod === 'mpesa' ? (
+                    <div className="space-y-3">
+                      <label className="block text-sm font-medium text-gray-700">Customer M-Pesa phone number
+                        <input
+                          type="tel"
+                          inputMode="tel"
+                          autoComplete="tel"
+                          value={mpesaPhone}
+                          onChange={event => setMpesaPhone(event.target.value)}
+                          disabled={lipwaStatus === 'pending' || lipwaStatus === 'succeeded' || isProcessing}
+                          className={`input mt-1.5 w-full ${isTouchMode ? 'h-12 text-lg' : 'h-11'}`}
+                          placeholder="07XX XXX XXX"
+                        />
+                      </label>
+                      <p className="text-xs leading-5 text-gray-500">Lipwa will send an STK prompt for KSh {Math.round(total).toLocaleString('en-KE')}. The sale is saved after Lipwa confirms payment. M-Pesa payments must be whole shillings.</p>
+                      {lipwaStatus === 'pending' && <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-950">{lipwaMessage || 'Waiting for the customer to approve the STK prompt…'}</p>}
+                      {lipwaStatus === 'succeeded' && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-sm text-emerald-800">{lipwaMessage}</p>}
+                      {lipwaStatus === 'failed' && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-sm text-rose-800">{lipwaMessage}</p>}
+                    </div>
+                  ) : (
+                    <p className="text-sm text-gray-600">Confirm the bank payment has been received before completing this sale.</p>
+                  )}
                 </div>
               )}
             </div>
@@ -642,7 +779,7 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
             <div className="modal-footer">
               <button
                 onClick={() => setCheckoutStep('review')}
-                disabled={isProcessing}
+                disabled={isProcessing || lipwaStatus === 'pending' || lipwaStatus === 'succeeded'}
                 className="btn btn-secondary btn-md px-6 py-3"
                 style={{ minHeight: '44px' }}
               >
@@ -664,7 +801,17 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
                 ) : (
                   <>
                     <Check className="h-4 w-4" />
-                    <span>{cashierConfirmedId === user?.id ? 'Complete payment' : 'Confirm cashier PIN'}</span>
+                    <span>{cashierConfirmedId !== user?.id
+                      ? 'Confirm cashier PIN'
+                      : paymentMethod === 'mpesa'
+                        ? lipwaStatus === 'pending'
+                          ? 'Check M-Pesa payment'
+                          : lipwaStatus === 'succeeded'
+                            ? 'Complete sale'
+                            : lipwaStatus === 'failed'
+                              ? 'Send new prompt'
+                              : 'Send M-Pesa prompt'
+                        : 'Complete payment'}</span>
                   </>
                 )}
               </button>

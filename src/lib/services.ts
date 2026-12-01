@@ -56,6 +56,7 @@ function mapSaleRow(sale: SaleRow): Sale {
     notes: sale.notes || undefined,
     ageVerified: sale.age_verified ?? false,
     shiftId: sale.shift_id || undefined,
+    lipwaPaymentAttemptId: sale.lipwa_payment_attempt_id || undefined,
     appliedDiscounts: sale.applied_discounts as unknown as Sale['appliedDiscounts'],
     freeGifts: sale.free_gifts as unknown as Sale['freeGifts']
   };
@@ -960,6 +961,7 @@ export const salesService = {
         notes: sale.notes,
         age_verified: sale.ageVerified ?? false,
         shift_id: sale.shiftId,
+        lipwa_payment_attempt_id: sale.lipwaPaymentAttemptId || null,
         applied_discounts: sale.appliedDiscounts as unknown as Json,
         free_gifts: sale.freeGifts as unknown as Json
       })
@@ -989,6 +991,7 @@ export const salesService = {
       notes: data.notes || undefined,
       ageVerified: data.age_verified ?? false,
       shiftId: data.shift_id || undefined,
+      lipwaPaymentAttemptId: data.lipwa_payment_attempt_id || undefined,
       appliedDiscounts: data.applied_discounts as unknown as Sale['appliedDiscounts'],
       freeGifts: data.free_gifts as unknown as Sale['freeGifts']
     }

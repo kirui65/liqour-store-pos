@@ -1,5 +1,5 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
-import { AlertCircle, Building2, KeyRound, LogOut, Mail, Plus, Power, ShieldCheck, Store, UserRound, UserRoundPlus, Users, X } from 'lucide-react';
+import { AlertCircle, Building2, KeyRound, LogOut, Mail, Plus, Power, ShieldCheck, Smartphone, Store, UserRound, UserRoundPlus, Users, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useApp } from '../../context/SupabaseAppContext';
 import type { User } from '../../types';
@@ -7,6 +7,7 @@ import { supabase } from '../../lib/supabase';
 import { usersService } from '../../lib/services';
 import { swalConfig } from '../../lib/sweetAlert';
 import { UserModal } from '../users/UserModal';
+import { LipwaConnectionDialog } from './LipwaConnectionDialog';
 
 type BusinessStatus = 'active' | 'suspended';
 type StaffRole = 'manager' | 'admin' | 'cashier';
@@ -24,7 +25,7 @@ interface BusinessRow {
   onboarding_fee_paid_at: string | null;
   onboarding_fee_waived_at: string | null;
   subscription_expires_at: string | null;
-  manager?: { name: string; email: string };
+  manager?: { name: string; email: string; phone?: string };
 }
 
 interface BillingPaymentRow {
@@ -125,9 +126,16 @@ export function BusinessOnboardingManager() {
   const [statusBusinessId, setStatusBusinessId] = useState<string | null>(null);
   const [paymentBusiness, setPaymentBusiness] = useState<BusinessRow | null>(null);
   const [paymentType, setPaymentType] = useState<BillingFeeType>('onboarding');
-  const [paymentReceipt, setPaymentReceipt] = useState('');
-  const [paymentNote, setPaymentNote] = useState('');
+  const [paymentPhone, setPaymentPhone] = useState('');
+  const [paymentAttemptId, setPaymentAttemptId] = useState<string | null>(null);
+  const [paymentStatus, setPaymentStatus] = useState<'idle' | 'pending' | 'succeeded' | 'failed'>('idle');
+  const [paymentMessage, setPaymentMessage] = useState('');
   const [paymentSaving, setPaymentSaving] = useState(false);
+  const [lipwaConnectionTarget, setLipwaConnectionTarget] = useState<{
+    scope: 'platform' | 'business';
+    businessId?: string;
+    businessName?: string;
+  } | null>(null);
   const [billingPayments, setBillingPayments] = useState<BillingPaymentRow[]>([]);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -157,7 +165,7 @@ export function BusinessOnboardingManager() {
       const managerByBusiness = new Map<string, { name: string; email: string }>();
       for (const staff of staffResult) {
         if (staff.role === 'manager' && staff.active && staff.businessId && !managerByBusiness.has(staff.businessId)) {
-          managerByBusiness.set(staff.businessId, { name: staff.name, email: staff.email });
+          managerByBusiness.set(staff.businessId, { name: staff.name, email: staff.email, phone: staff.phone });
         }
       }
       setStaffAccounts(staffResult);
@@ -176,6 +184,45 @@ export function BusinessOnboardingManager() {
   }, [dispatch]);
 
   useEffect(() => { void loadBusinesses(); }, [loadBusinesses]);
+
+  useEffect(() => {
+    if (!paymentAttemptId || paymentStatus !== 'pending' || !paymentBusiness) return;
+    let stopped = false;
+    let timer: number | undefined;
+    const checkPayment = async () => {
+      try {
+        const { data, error: invokeError } = await supabase.functions.invoke<{
+          status: 'pending' | 'succeeded' | 'failed';
+          mpesa_receipt?: string | null;
+          error?: string;
+        }>('check-lipwa-payment', { body: { attempt_id: paymentAttemptId } });
+        if (invokeError) throw invokeError;
+        if (data?.error) throw new Error(data.error);
+        if (stopped) return;
+        if (data?.status === 'succeeded') {
+          setPaymentStatus('succeeded');
+          setSuccess(`${formatKes(paymentType === 'onboarding' ? ONBOARDING_FEE_KES : MONTHLY_FEE_KES)} ${paymentType} payment confirmed for ${paymentBusiness.name}.`);
+          setPaymentBusiness(null);
+          void loadBusinesses();
+        } else if (data?.status === 'failed') {
+          setPaymentStatus('failed');
+          setPaymentMessage('Lipwa reported that the payment did not complete. You can send a new prompt.');
+        } else {
+          timer = window.setTimeout(checkPayment, 3500);
+        }
+      } catch (checkError) {
+        if (!stopped) {
+          setPaymentMessage(checkError instanceof Error ? checkError.message : 'Could not check payment status.');
+          timer = window.setTimeout(checkPayment, 5000);
+        }
+      }
+    };
+    timer = window.setTimeout(checkPayment, 2500);
+    return () => {
+      stopped = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [paymentAttemptId, paymentStatus, paymentBusiness, paymentType, loadBusinesses]);
 
   const openAccountSettings = () => {
     setAccountName(profile?.name || '');
@@ -279,7 +326,7 @@ export function BusinessOnboardingManager() {
       if (invokeError) throw invokeError;
       if (!data?.manager) throw new Error('The onboarding service returned no manager account.');
       const name = targetBusiness?.name || form.businessName.trim();
-      setSuccess(`${name} has been created. Record the ${formatKes(ONBOARDING_FEE_KES)} onboarding fee and first ${formatKes(MONTHLY_FEE_KES)} month after confirming both M-Pesa receipts. The manager can sign in once billing is active.`);
+      setSuccess(`${name} has been created. Collect the ${formatKes(ONBOARDING_FEE_KES)} onboarding fee and first ${formatKes(MONTHLY_FEE_KES)} month through Lipwa. The manager can sign in once billing is active.`);
       setTargetBusiness(null);
       setForm(emptyForm);
       await loadBusinesses();
@@ -361,8 +408,10 @@ export function BusinessOnboardingManager() {
     const setupSettled = hasPaidOnboardingFee(business);
     setPaymentBusiness(business);
     setPaymentType(setupSettled ? 'monthly' : 'onboarding');
-    setPaymentReceipt('');
-    setPaymentNote('');
+    setPaymentPhone(business.manager?.phone || '');
+    setPaymentAttemptId(null);
+    setPaymentStatus('idle');
+    setPaymentMessage('');
     setError('');
   };
 
@@ -373,22 +422,47 @@ export function BusinessOnboardingManager() {
     setError('');
     setSuccess('');
     try {
+      if (paymentStatus === 'pending' && paymentAttemptId) {
+        const { data, error: invokeError } = await supabase.functions.invoke<{ status: string; error?: string }>(
+          'check-lipwa-payment',
+          { body: { attempt_id: paymentAttemptId } },
+        );
+        if (invokeError) throw invokeError;
+        if (data?.error) throw new Error(data.error);
+        if (data?.status === 'succeeded') {
+          setPaymentStatus('succeeded');
+          setSuccess(`${formatKes(paymentType === 'onboarding' ? ONBOARDING_FEE_KES : MONTHLY_FEE_KES)} ${paymentType} payment confirmed for ${paymentBusiness.name}.`);
+          setPaymentBusiness(null);
+          void loadBusinesses();
+        } else if (data?.status === 'failed') {
+          setPaymentStatus('failed');
+          setPaymentMessage('Lipwa reported that the payment did not complete. You can send a new prompt.');
+        } else {
+          setPaymentStatus('pending');
+        }
+        return;
+      }
+
       const { data, error: invokeError } = await supabase.functions.invoke<{
-        recorded: boolean;
+        started: boolean;
+        attempt_id: string;
         amount_kes: number;
-      }>('record-business-payment', {
+        message?: string;
+        error?: string;
+      }>('start-lipwa-payment', {
         body: {
+          payment_kind: 'billing',
           business_id: paymentBusiness.id,
           fee_type: paymentType,
-          mpesa_receipt: paymentReceipt.trim().toUpperCase(),
-          note: paymentNote.trim(),
+          phone_number: paymentPhone.trim(),
         },
       });
       if (invokeError) throw invokeError;
-      if (!data?.recorded) throw new Error('The payment was not recorded.');
-      setSuccess(`${formatKes(data.amount_kes)} ${paymentType === 'onboarding' ? 'onboarding' : 'monthly'} payment recorded for ${paymentBusiness.name}.`);
-      setPaymentBusiness(null);
-      await loadBusinesses();
+      if (data?.error) throw new Error(data.error);
+      if (!data?.started || !data.attempt_id) throw new Error('Lipwa did not start the payment request.');
+      setPaymentAttemptId(data.attempt_id);
+      setPaymentStatus('pending');
+      setPaymentMessage(data.message || 'M-Pesa prompt sent. Approve it on the phone to continue.');
     } catch (paymentError) {
       setError(await getFunctionErrorMessage(paymentError));
     } finally {
@@ -418,8 +492,13 @@ export function BusinessOnboardingManager() {
         {success && <div role="status" className="flex items-start gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800"><ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" /><span>{success}</span></div>}
 
         <section className="rounded-2xl border border-amber-200 bg-amber-50 p-4 sm:p-5">
-          <p className="text-sm font-bold text-amber-950">Business pricing</p>
-          <p className="mt-1 text-sm leading-6 text-amber-900">One-time onboarding: <strong>{formatKes(ONBOARDING_FEE_KES)}</strong>. Monthly subscription: <strong>{formatKes(MONTHLY_FEE_KES)}</strong>. New businesses need both the onboarding fee and first month ({formatKes(ONBOARDING_FEE_KES + MONTHLY_FEE_KES)}) before POS access. Verify each M-Pesa receipt before recording it. Existing businesses remain grandfathered.</p>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="text-sm font-bold text-amber-950">Business pricing</p>
+              <p className="mt-1 text-sm leading-6 text-amber-900">One-time onboarding: <strong>{formatKes(ONBOARDING_FEE_KES)}</strong>. Monthly subscription: <strong>{formatKes(MONTHLY_FEE_KES)}</strong>. New businesses need both the onboarding fee and first month ({formatKes(ONBOARDING_FEE_KES + MONTHLY_FEE_KES)}) before POS access. Lipwa confirms M-Pesa payments automatically. Existing businesses remain grandfathered.</p>
+            </div>
+            <button onClick={() => setLipwaConnectionTarget({ scope: 'platform' })} className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-xl border border-amber-300 bg-white px-3 text-sm font-semibold text-amber-950 hover:bg-amber-100"><KeyRound className="h-4 w-4" /> Platform Lipwa setup</button>
+          </div>
         </section>
 
         <section className="grid gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(320px,0.8fr)]">
@@ -482,7 +561,8 @@ export function BusinessOnboardingManager() {
                       </button>
                     </div>
                     <div className="flex flex-wrap gap-2 pl-[3.25rem]">
-                      <button onClick={() => openPaymentDialog(business)} className="inline-flex min-h-9 items-center gap-2 rounded-lg bg-amber-700 px-3 py-2 text-xs font-semibold text-white transition hover:bg-amber-800"><KeyRound className="h-4 w-4" /> Record M-Pesa payment</button>
+                      <button onClick={() => openPaymentDialog(business)} className="inline-flex min-h-9 items-center gap-2 rounded-lg bg-amber-700 px-3 py-2 text-xs font-semibold text-white transition hover:bg-amber-800"><Smartphone className="h-4 w-4" /> Collect with Lipwa</button>
+                      <button onClick={() => setLipwaConnectionTarget({ scope: 'business', businessId: business.id, businessName: business.name })} className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"><KeyRound className="h-4 w-4" /> Lipwa POS setup</button>
                       {!business.manager && business.status === 'active' && (
                         <button onClick={() => openManagerSetup(business)} className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"><UserRoundPlus className="h-4 w-4" /> Assign first manager</button>
                       )}
@@ -565,19 +645,19 @@ export function BusinessOnboardingManager() {
         </section>
 
         {paymentBusiness && (
-          <div className="fixed inset-0 z-[96] flex items-center justify-center bg-slate-950/50 p-4" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget && !paymentSaving) setPaymentBusiness(null); }}>
+          <div className="fixed inset-0 z-[96] flex items-center justify-center bg-slate-950/50 p-4" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget && !paymentSaving && paymentStatus !== 'pending') setPaymentBusiness(null); }}>
             <section role="dialog" aria-modal="true" aria-labelledby="billing-dialog-title" className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-3xl bg-white p-5 shadow-2xl sm:p-7">
               <div className="mb-5 flex items-start justify-between gap-4">
                 <div>
                   <p className="text-xs font-bold uppercase tracking-wider text-amber-700">Business billing</p>
-                  <h2 id="billing-dialog-title" className="mt-1 text-xl font-bold text-slate-950">Record M-Pesa payment</h2>
+                  <h2 id="billing-dialog-title" className="mt-1 text-xl font-bold text-slate-950">Collect with Lipwa</h2>
                   <p className="mt-1 text-sm text-slate-500">{paymentBusiness.name}</p>
                 </div>
-                <button type="button" onClick={() => setPaymentBusiness(null)} disabled={paymentSaving} aria-label="Close" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 disabled:opacity-50"><X className="h-5 w-5" /></button>
+                <button type="button" onClick={() => setPaymentBusiness(null)} disabled={paymentSaving || paymentStatus === 'pending'} aria-label="Close" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 disabled:opacity-50"><X className="h-5 w-5" /></button>
               </div>
               <form onSubmit={handlePaymentSubmit} className="space-y-4">
                 <label className="block text-sm font-medium text-slate-700">Payment type
-                  <select value={paymentType} onChange={event => setPaymentType(event.target.value as BillingFeeType)} className="input mt-1.5 w-full">
+                  <select value={paymentType} onChange={event => setPaymentType(event.target.value as BillingFeeType)} disabled={paymentStatus === 'pending'} className="input mt-1.5 w-full">
                     <option value="onboarding" disabled={hasPaidOnboardingFee(paymentBusiness)}>One-time onboarding · {formatKes(ONBOARDING_FEE_KES)}</option>
                     <option value="monthly" disabled={!hasPaidOnboardingFee(paymentBusiness)}>Monthly subscription · {formatKes(MONTHLY_FEE_KES)}</option>
                   </select>
@@ -586,16 +666,15 @@ export function BusinessOnboardingManager() {
                   <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Amount to record</p>
                   <p className="mt-1 text-xl font-bold text-slate-950">{formatKes(paymentType === 'onboarding' ? ONBOARDING_FEE_KES : MONTHLY_FEE_KES)}</p>
                 </div>
-                <label className="block text-sm font-medium text-slate-700">M-Pesa receipt code
-                  <input required pattern="[A-Za-z0-9]{6,20}" maxLength={20} value={paymentReceipt} onChange={event => setPaymentReceipt(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 20))} className="input mt-1.5 w-full uppercase" placeholder="e.g. QWE123ABC4" autoComplete="off" />
+                <label className="block text-sm font-medium text-slate-700">Payer M-Pesa phone number
+                  <input required inputMode="tel" autoComplete="tel" value={paymentPhone} onChange={event => setPaymentPhone(event.target.value)} className="input mt-1.5 w-full" placeholder="07XX XXX XXX" disabled={paymentStatus === 'pending'} />
                 </label>
-                <label className="block text-sm font-medium text-slate-700">Note <span className="font-normal text-slate-400">(optional)</span>
-                  <textarea value={paymentNote} onChange={event => setPaymentNote(event.target.value.slice(0, 500))} className="input mt-1.5 min-h-20 w-full" maxLength={500} placeholder="Payer or reference detail" />
-                </label>
-                <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs leading-5 text-amber-950">Confirm the amount and receipt in your M-Pesa account before recording it. A monthly payment extends access by one month.</p>
+                {paymentStatus === 'pending' && <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-950">{paymentMessage || 'Waiting for Lipwa to confirm payment. Approve the M-Pesa prompt on the phone.'}</p>}
+                {paymentStatus === 'failed' && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-sm text-rose-800">{paymentMessage}</p>}
+                <p className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs leading-5 text-slate-600">Lipwa sends an STK prompt and billing is recorded only after the server confirms a successful payment. A monthly payment extends access by one month.</p>
                 <div className="flex gap-3 pt-1">
-                  <button type="button" onClick={() => setPaymentBusiness(null)} disabled={paymentSaving} className="min-h-11 flex-1 rounded-xl border border-slate-200 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Cancel</button>
-                  <button type="submit" disabled={paymentSaving || paymentReceipt.length < 6} className="min-h-11 flex-1 rounded-xl bg-slate-950 px-4 text-sm font-bold text-white hover:bg-slate-800 disabled:opacity-60">{paymentSaving ? 'Recording…' : 'Confirm payment'}</button>
+                  <button type="button" onClick={() => setPaymentBusiness(null)} disabled={paymentSaving || paymentStatus === 'pending'} className="min-h-11 flex-1 rounded-xl border border-slate-200 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Cancel</button>
+                  <button type="submit" disabled={paymentSaving || (paymentStatus === 'pending' && !paymentAttemptId) || (paymentStatus === 'succeeded')} className="min-h-11 flex-1 rounded-xl bg-slate-950 px-4 text-sm font-bold text-white hover:bg-slate-800 disabled:opacity-60">{paymentSaving ? 'Starting…' : paymentStatus === 'pending' ? 'Check payment' : paymentStatus === 'failed' ? 'Send new prompt' : 'Send STK prompt'}</button>
                 </div>
               </form>
               <div className="mt-6 border-t border-slate-100 pt-5">
@@ -612,6 +691,16 @@ export function BusinessOnboardingManager() {
               </div>
             </section>
           </div>
+        )}
+
+        {lipwaConnectionTarget && (
+          <LipwaConnectionDialog
+            scope={lipwaConnectionTarget.scope}
+            businessId={lipwaConnectionTarget.businessId}
+            businessName={lipwaConnectionTarget.businessName}
+            onClose={() => setLipwaConnectionTarget(null)}
+            onSaved={() => { setSuccess('Lipwa connection saved.'); setError(''); }}
+          />
         )}
 
         {accountOpen && (

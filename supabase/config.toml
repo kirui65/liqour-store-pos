@@ -28,3 +28,15 @@ verify_jwt = true
 
 [functions.record-business-payment]
 verify_jwt = true
+
+[functions.manage-lipwa-connection]
+verify_jwt = true
+
+[functions.start-lipwa-payment]
+verify_jwt = true
+
+[functions.check-lipwa-payment]
+verify_jwt = true
+
+[functions.lipwa-webhook]
+verify_jwt = false
