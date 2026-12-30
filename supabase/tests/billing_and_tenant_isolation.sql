@@ -98,6 +98,8 @@ RESET ROLE;
 -- Create valid sales through the real checkout triggers, with deliberately forged costs.
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000003', true);
+SELECT pg_temp.expect_error($q$INSERT INTO public.sales(business_id, invoice_number, cashier_id, payment_method, items, subtotal, total) VALUES ('20000000-0000-4000-8000-000000000001', 'VERIFY-NO-SHIFT', '10000000-0000-4000-8000-000000000003', 'cash', '[{"product":{"id":"30000000-0000-4000-8000-000000000001"},"quantity":1}]', 100, 100)$q$, 'open shift');
+SELECT pg_temp.check_ok((SELECT count(*) = 0 FROM public.sales) AND (SELECT stock = 100 FROM public.products WHERE sku = 'VERIFY-ITEM'), 'Checkout without an open shift saves no sale and changes no stock');
 INSERT INTO public.cashier_shifts(id, business_id, user_id, cashier_name)
 VALUES ('50000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000003', 'Verify cashier');
 INSERT INTO public.sales(id, business_id, invoice_number, cashier_id, shift_id, payment_method, items, subtotal, total, applied_discounts, free_gifts)
@@ -108,6 +110,8 @@ VALUES ('60000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-0000000
 SELECT pg_temp.check_ok((SELECT items #>> '{0,product,cost}' = '60.00' AND items #>> '{0,product,isWeightBased}' = 'false' AND items #>> '{1,product,cost}' = '200.00' AND items #>> '{1,product,isWeightBased}' = 'true' FROM public.sales WHERE invoice_number = 'VERIFY-SALE'), 'Database replaces forged buying prices and weight flags with trusted product values in original order');
 SELECT pg_temp.check_ok((SELECT free_gifts #>> '{0,product,cost}' = '200.00' AND free_gifts #>> '{0,product,isWeightBased}' = 'true' FROM public.sales WHERE invoice_number = 'VERIFY-SALE'), 'Free gifts also snapshot trusted costs and weight flags');
 SELECT pg_temp.check_ok((SELECT stock = 98 FROM public.products WHERE sku = 'VERIFY-ITEM') AND (SELECT stock = 99.25 FROM public.products WHERE sku = 'VERIFY-WEIGHT'), 'Checkout deducts ordinary units and fractional weight including free gifts correctly');
+SELECT pg_temp.expect_error($q$INSERT INTO public.sales(business_id, invoice_number, cashier_id, shift_id, payment_method, items, subtotal, total) VALUES ('20000000-0000-4000-8000-000000000001', 'VERIFY-OVERSOLD', '10000000-0000-4000-8000-000000000003', '50000000-0000-4000-8000-000000000001', 'cash', '[{"product":{"id":"30000000-0000-4000-8000-000000000001"},"quantity":1},{"product":{"id":"30000000-0000-4000-8000-000000000002"},"quantity":1,"weight":1000}]', 350100, 350100)$q$, 'Insufficient stock');
+SELECT pg_temp.check_ok((SELECT count(*) = 1 FROM public.sales) AND (SELECT stock = 98 FROM public.products WHERE sku = 'VERIFY-ITEM') AND (SELECT stock = 99.25 FROM public.products WHERE sku = 'VERIFY-WEIGHT'), 'Insufficient stock rolls back the entire sale and every product deduction');
 SELECT pg_temp.expect_error($q$INSERT INTO public.sales(business_id, invoice_number, cashier_id, shift_id, payment_method, items, subtotal, total) VALUES ('20000000-0000-4000-8000-000000000001', 'VERIFY-CROSS-TENANT', '10000000-0000-4000-8000-000000000003', '50000000-0000-4000-8000-000000000001', 'cash', '[{"product":{"id":"30000000-0000-4000-8000-000000000003"},"quantity":1}]', 100, 100)$q$, 'unavailable product|belong to this business');
 SELECT set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000004', true);
 SELECT pg_temp.check_ok((SELECT count(*) = 0 FROM public.sales), 'Second cashier cannot read first cashier sales');
@@ -116,6 +120,7 @@ SELECT pg_temp.check_ok((SELECT count(*) = 1 FROM public.sales) AND (SELECT coun
 UPDATE public.products SET cost = 75 WHERE sku = 'VERIFY-ITEM';
 SELECT pg_temp.check_ok((SELECT items #>> '{0,product,cost}' = '60.00' FROM public.sales WHERE invoice_number = 'VERIFY-SALE'), 'Later inventory cost changes preserve historical sale costs');
 SELECT set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000002', true);
+SELECT pg_temp.check_ok((SELECT count(*) = 1 FROM public.sales) AND (SELECT stock = 98 FROM public.products WHERE sku = 'VERIFY-ITEM'), 'Business admin sees the cashier sale and reduced stock');
 INSERT INTO public.products(business_id, name, sku, category, price, cost) VALUES ('20000000-0000-4000-8000-000000000001', 'Admin product', 'VERIFY-ADMIN', 'General', 50, 30);
 SELECT pg_temp.check_ok((SELECT count(*) = 3 FROM public.products), 'Business admin can add products');
 SELECT pg_temp.expect_error($q$INSERT INTO public.products(business_id, name, sku, category, price) VALUES ('20000000-0000-4000-8000-000000000002', 'Cross tenant', 'VERIFY-CROSS', 'General', 50)$q$, 'different business|row-level security');
@@ -123,6 +128,78 @@ SELECT set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000005
 SELECT pg_temp.check_ok((SELECT count(*) = 1 FROM public.products) AND (SELECT count(*) = 0 FROM public.sales) AND (SELECT count(*) = 0 FROM public.business_billing_payments), 'Second business manager cannot see first business inventory, sales, or platform payments');
 SELECT set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-000000000001', true);
 SELECT pg_temp.check_ok(public.current_business_id() IS NULL AND (SELECT count(*) = 0 FROM public.products) AND (SELECT count(*) = 0 FROM public.sales) AND (SELECT count(*) > 0 FROM public.business_billing_payments), 'Platform owner sees billing and cannot read business sales or inventory');
+-- Atomic catalog editing: no partial product writes or lost batch references.
+SELECT set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000001', true);
+DO $$
+DECLARE v_id UUID; v_batch_id UUID;
+BEGIN
+  v_id := public.save_product('{"name":"Atomic product","sku":"VERIFY-ATOMIC","category":"General","price":100,"cost":20,"track_inventory":false,"taxable":false}', NULL,
+    '[{"batch_number":"LOT-A","quantity":5,"cost_price":20}]');
+  SELECT id INTO v_batch_id FROM public.product_batches WHERE product_id = v_id;
+  PERFORM pg_temp.check_ok((SELECT track_inventory = false FROM public.products WHERE id = v_id)
+    AND v_batch_id IS NOT NULL, 'Product and batch are saved together');
+  PERFORM public.save_product('{"name":"Atomic edit","barcode":null}', v_id,
+    jsonb_build_array(jsonb_build_object('id', v_batch_id, 'batch_number', 'LOT-A', 'quantity', 6, 'cost_price', 22)));
+  PERFORM pg_temp.check_ok((SELECT id = v_batch_id AND quantity = 6 FROM public.product_batches WHERE product_id = v_id), 'Batch edits retain IDs used by stock incidents');
+  PERFORM pg_temp.expect_error(format('SELECT public.save_product(%L, %L, %L)',
+    '{"name":"Must roll back","price":999}', v_id,
+    '[{"batch_number":"LOT-B","quantity":-1,"cost_price":20}]'), 'check constraint');
+  PERFORM pg_temp.check_ok((SELECT name = 'Atomic edit' AND price = 100 FROM public.products WHERE id = v_id)
+    AND (SELECT id = v_batch_id AND quantity = 6 FROM public.product_batches WHERE product_id = v_id), 'Failed batch edits preserve the product and original batches');
+  PERFORM pg_temp.expect_error($q$SELECT public.save_product('{"name":"Failed create","sku":"VERIFY-FAILED","category":"General","price":100}', NULL,
+    '[{"batch_number":"BAD","quantity":-1,"cost_price":20}]')$q$, 'check constraint');
+  PERFORM pg_temp.check_ok((SELECT count(*) = 0 FROM public.products WHERE sku = 'VERIFY-FAILED'), 'Failed batch creation leaves no orphan product');
+  PERFORM pg_temp.expect_error(format('SELECT public.save_product(%L, %L, %L)',
+    '{}', '30000000-0000-4000-8000-000000000001',
+    jsonb_build_array(jsonb_build_object('id', v_batch_id, 'batch_number', 'LOT-A', 'quantity', 1, 'cost_price', 1))), 'Batch not found');
+END;
+$$;
+SELECT pg_temp.expect_error($q$SELECT public.save_product('{"price":1}', '30000000-0000-4000-8000-000000000003')$q$, 'not found|unavailable');
+SELECT set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000003', true);
+SELECT pg_temp.expect_error($q$SELECT public.save_product('{"price":1}', '30000000-0000-4000-8000-000000000001')$q$, 'Only a business admin or manager');
+SELECT set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000001', true);
+
+UPDATE public.app_settings SET tax_rate = 16 WHERE business_id = public.current_business_id();
+INSERT INTO public.cashier_shifts(id, user_id, cashier_name)
+VALUES ('50000000-0000-4000-8000-000000000002', auth.uid(), 'Manager');
+INSERT INTO public.discounts(id, name, type, value, min_amount, valid_from, valid_to)
+VALUES ('70000000-0000-4000-8000-000000000002', 'Verify minimum', 'fixed', 18, 180, now() - interval '1 day', now() + interval '1 day'),
+       ('70000000-0000-4000-8000-000000000003', 'Verify tier', 'fixed', 10, 0, now() - interval '1 day', now() + interval '1 day');
+UPDATE public.discounts SET conditions = '[{"type":"customer_tier","value":"VIP"}]' WHERE id = '70000000-0000-4000-8000-000000000003';
+DO $$
+DECLARE v_exempt UUID; v_sale public.sales%ROWTYPE; v_items JSONB; v_rules JSONB;
+BEGIN
+  SELECT id INTO v_exempt FROM public.products WHERE sku = 'VERIFY-ATOMIC';
+  v_items := jsonb_build_array(
+    jsonb_build_object('product', jsonb_build_object('id', '30000000-0000-4000-8000-000000000001'), 'quantity', 1, 'discount', 20),
+    jsonb_build_object('product', jsonb_build_object('id', v_exempt), 'quantity', 1));
+  v_rules := '[{"discountId":"70000000-0000-4000-8000-000000000002","discountAmount":18}]';
+  INSERT INTO public.sales(invoice_number, cashier_id, shift_id, payment_method, items, subtotal, discount_amount, tax_amount, total, applied_discounts)
+    VALUES ('VERIFY-TAX', auth.uid(), '50000000-0000-4000-8000-000000000002', 'cash', v_items, 200, 38, 11.52, 173.52, v_rules) RETURNING * INTO v_sale;
+  PERFORM pg_temp.check_ok(v_sale.tax_amount = 11.52 AND v_sale.total = 173.52, 'Tax exempts non-taxable products and allocates order discounts after line discounts');
+  INSERT INTO public.sales(invoice_number, cashier_id, shift_id, payment_method, items, subtotal, total)
+    VALUES ('VERIFY-EXEMPT', auth.uid(), '50000000-0000-4000-8000-000000000002', 'cash',
+      jsonb_build_array(jsonb_build_object('product', jsonb_build_object('id', v_exempt), 'quantity', 1)), 100, 100);
+  PERFORM pg_temp.check_ok((SELECT tax_amount = 0 FROM public.sales WHERE invoice_number = 'VERIFY-EXEMPT'), 'Entirely tax-exempt sales have zero tax');
+END;
+$$;
+SELECT pg_temp.expect_error($q$INSERT INTO public.sales(invoice_number, cashier_id, shift_id, payment_method, items, subtotal, discount_amount, tax_amount, total, applied_discounts)
+  VALUES ('VERIFY-MINIMUM', auth.uid(), '50000000-0000-4000-8000-000000000002', 'cash',
+  '[{"product":{"id":"30000000-0000-4000-8000-000000000001"},"quantity":1}]', 100, 18, 13.12, 95.12,
+  '[{"discountId":"70000000-0000-4000-8000-000000000002","discountAmount":18}]')$q$, 'minimum amount');
+SELECT pg_temp.expect_error($q$INSERT INTO public.sales(invoice_number, cashier_id, shift_id, payment_method, items, subtotal, discount_amount, tax_amount, total, applied_discounts)
+  VALUES ('VERIFY-TIER', auth.uid(), '50000000-0000-4000-8000-000000000002', 'cash',
+  '[{"product":{"id":"30000000-0000-4000-8000-000000000001"},"quantity":1}]', 100, 10, 14.4, 104.4,
+  '[{"discountId":"70000000-0000-4000-8000-000000000003","discountAmount":10}]')$q$, 'does not meet');
+SELECT pg_temp.expect_error($q$INSERT INTO public.sales(invoice_number, cashier_id, shift_id, payment_method, items, subtotal, discount_amount, tax_amount, total, applied_discounts)
+  VALUES ('VERIFY-DUPLICATE-DISCOUNT', auth.uid(), '50000000-0000-4000-8000-000000000002', 'cash',
+  '[{"product":{"id":"30000000-0000-4000-8000-000000000001"},"quantity":2}]', 200, 36, 26.24, 190.24,
+  '[{"discountId":"70000000-0000-4000-8000-000000000002","discountAmount":18},{"discountId":"70000000-0000-4000-8000-000000000002","discountAmount":18}]')$q$, 'more than once');
+SELECT pg_temp.expect_error($q$INSERT INTO public.sales(invoice_number, cashier_id, shift_id, payment_method, items, subtotal, discount_amount, tax_amount, total)
+  VALUES ('VERIFY-NEGATIVE-LINE-DISCOUNT', auth.uid(), '50000000-0000-4000-8000-000000000002', 'cash',
+  '[{"product":{"id":"30000000-0000-4000-8000-000000000001"},"quantity":1,"discount":-10},{"product":{"id":"30000000-0000-4000-8000-000000000001"},"quantity":1,"discount":20}]', 200, 10, 30.4, 220.4)$q$, 'item discount');
+SELECT pg_temp.check_ok(true, 'Discount validation enforces minimum spend, customer tier, one use per rule, and valid line discounts');
+
 RESET ROLE;
 SELECT set_config('request.jwt.claim.sub', '', true);
 UPDATE public.businesses SET subscription_expires_at = now() - interval '1 day' WHERE slug = 'verify-a';

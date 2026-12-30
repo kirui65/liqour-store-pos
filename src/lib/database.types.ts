@@ -1062,6 +1062,10 @@ export interface Database {
       [_ in never]: never
     }
     Functions: {
+      save_product: {
+        Args: { p_product: Json; p_product_id?: string; p_batches?: Json }
+        Returns: string
+      }
       generate_invoice_number: {
         Args: Record<PropertyKey, never>
         Returns: string

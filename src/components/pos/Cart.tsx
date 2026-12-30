@@ -1,3 +1,5 @@
+import { cartStockQuantity } from '../../lib/cartStock';
+import { calculateSaleTotals } from '../../lib/saleTotals';
 import { useState } from 'react';
 import { Trash2, Plus, Minus, User, Percent, FileText, ShoppingCart, X, Printer, ShieldCheck } from 'lucide-react';
 import { CartItem, Customer } from '../../types';
@@ -24,8 +26,10 @@ export function Cart({ onCheckout, onSaveOrder, onPrintBill, onClose, className 
 
   const updateQuantity = (index: number, newQuantity: number) => {
     const item = state.cart[index];
-    const requestedStock = item.product.isWeightBased ? (item.weight || 1) * newQuantity : newQuantity;
-    if (requestedStock > item.product.stock && item.product.trackInventory !== false) return;
+    const latestProduct = state.products.find(product => product.id === item.product.id) || item.product;
+    const requestedStock = cartStockQuantity(state.cart, item.product.id, index)
+      + (item.product.isWeightBased ? (item.weight ?? 1) * newQuantity : newQuantity);
+    if (newQuantity > 0 && requestedStock > latestProduct.stock + 1e-9 && latestProduct.trackInventory !== false) return;
     if (newQuantity <= 0) {
       dispatch({ type: 'REMOVE_FROM_CART', payload: index });
     } else {
@@ -125,15 +129,7 @@ export function Cart({ onCheckout, onSaveOrder, onPrintBill, onClose, className 
     setEditingAttributionIndex(null);
   };
 
-  const subtotal = state.cart.reduce((sum, item) => {
-    const price = item.product.isWeightBased 
-      ? (item.product.pricePerUnit || 0) * (item.weight || 1)
-      : item.product.price;
-    return sum + (price * item.quantity);
-  }, 0);
-  const totalDiscount = state.cart.reduce((sum, item) => sum + (item.discount || 0), 0);
-  const taxAmount = (subtotal - totalDiscount) * (state.settings.taxRate / 100);
-  const total = subtotal - totalDiscount + taxAmount;
+  const { subtotal, discountAmount: totalDiscount, taxAmount, total } = calculateSaleTotals(state.cart, state.settings.taxRate);
 
   return (
     <div className={`flex h-full min-h-0 w-full flex-col border-l border-gray-100 bg-white lg:w-auto ${
@@ -292,6 +288,7 @@ export function Cart({ onCheckout, onSaveOrder, onPrintBill, onClose, className 
             >
               Review order
             </button>
+            <p className="text-xs text-gray-500">Complete payment to record a sale and deduct stock. Holding a sale or printing a bill leaves it unpaid.</p>
 
             <button
               onClick={onPrintBill}

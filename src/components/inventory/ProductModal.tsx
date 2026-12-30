@@ -271,8 +271,8 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
       const { productsService } = await import('../../lib/services');
       
       if (product) {
-        await productsService.update(productData.id, productData);
-        dispatch({ type: 'UPDATE_PRODUCT', payload: productData });
+        const savedProduct = await productsService.update(productData.id, productData);
+        dispatch({ type: 'UPDATE_PRODUCT', payload: savedProduct });
         await Swal.fire({
           title: 'Success!',
           text: 'Product updated successfully',

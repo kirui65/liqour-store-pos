@@ -1,5 +1,7 @@
 import { supabase } from './supabase'
 import { CURRENCY, isBusinessType } from './businessTypes'
+import { fetchAllRows } from './pagination'
+import { roundMoney } from './saleTotals'
 import type { Database, Json } from './database.types'
 import {
   Product, Customer, Sale, Discount, User, AppSettings, SalesTab, CartItem, DiscountCondition,
@@ -63,10 +65,49 @@ function mapSaleRow(sale: SaleRow): Sale {
   };
 }
 
+async function saveProduct(product: Partial<Product>, id?: string): Promise<Product> {
+  const details: Record<string, Json> = {};
+  if ('name' in product) details.name = product.name ?? null;
+  if ('sku' in product) details.sku = product.sku ?? null;
+  if ('barcode' in product) details.barcode = product.barcode ?? null;
+  if ('price' in product) details.price = product.price ?? null;
+  if ('cost' in product) details.cost = product.cost ?? null;
+  if ('stock' in product) details.stock = product.stock ?? null;
+  if ('minStock' in product) details.min_stock = product.minStock ?? null;
+  if ('category' in product) details.category = product.category ?? null;
+  if ('brand' in product) details.brand = product.brand ?? null;
+  if ('volumeMl' in product) details.volume_ml = product.volumeMl ?? null;
+  if ('abv' in product) details.abv = product.abv ?? null;
+  if ('ageRestricted' in product) details.age_restricted = product.ageRestricted ?? null;
+  if ('description' in product) details.description = product.description ?? null;
+  if ('image' in product) details.image = product.image ?? null;
+  if ('taxable' in product) details.taxable = product.taxable ?? null;
+  if ('active' in product) details.active = product.active ?? null;
+  if ('isWeightBased' in product) details.is_weight_based = product.isWeightBased ?? null;
+  if ('pricePerUnit' in product) details.price_per_unit = product.pricePerUnit ?? null;
+  if ('unit' in product) details.unit = product.unit ?? null;
+  if ('trackInventory' in product) details.track_inventory = product.trackInventory ?? null;
+  const batches = product.batches?.map(batch => ({
+    id: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(batch.id) ? batch.id : null,
+    batch_number: batch.batchNumber,
+    manufacturing_date: batch.manufacturingDate?.toISOString().split('T')[0] ?? null,
+    expiry_date: batch.expiryDate?.toISOString().split('T')[0] ?? null,
+    quantity: batch.quantity,
+    cost_price: batch.costPrice,
+    supplier_info: batch.supplierInfo,
+  }));
+  const { data, error } = await supabase.rpc('save_product', {
+    p_product: details, p_product_id: id, p_batches: batches,
+  });
+  if (error) throw error;
+  if (!data) throw new Error('The product could not be saved.');
+  return productsService.getById(data);
+}
+
 // Products Service
 export const productsService = {
   async getAll(): Promise<Product[]> {
-    const { data, error } = await supabase
+    const data = await fetchAllRows((from, to) => supabase
       .from('products')
       .select(`
         *,
@@ -74,8 +115,8 @@ export const productsService = {
       `)
       .eq('active', true)
       .order('name')
-
-    if (error) throw error
+      .order('id').range(from, to)
+    )
 
     return data.map(product => ({
       id: product.id,
@@ -114,104 +155,11 @@ export const productsService = {
   },
 
   async create(product: Omit<Product, 'id' | 'createdAt' | 'updatedAt'>): Promise<Product> {
-    const { data, error } = await supabase
-      .from('products')
-      .insert({
-        name: product.name,
-        sku: product.sku,
-        barcode: product.barcode,
-        price: product.price,
-        cost: product.cost,
-        stock: product.stock,
-        min_stock: product.minStock,
-        category: product.category,
-        brand: product.brand,
-        volume_ml: product.volumeMl,
-        abv: product.abv,
-        age_restricted: product.ageRestricted ?? true,
-        description: product.description,
-        image: product.image,
-        taxable: product.taxable,
-        active: product.active,
-        is_weight_based: product.isWeightBased,
-        price_per_unit: product.pricePerUnit,
-        unit: product.unit,
-        track_inventory: product.trackInventory
-      })
-      .select()
-      .single()
-
-    if (error) throw error
-
-    // Insert batches if any
-    if (product.batches && product.batches.length > 0) {
-      const batchesData = product.batches.map(batch => ({
-        product_id: data.id,
-        batch_number: batch.batchNumber,
-        manufacturing_date: batch.manufacturingDate?.toISOString().split('T')[0] ?? null,
-        expiry_date: batch.expiryDate?.toISOString().split('T')[0] ?? null,
-        quantity: batch.quantity,
-        cost_price: batch.costPrice,
-        supplier_info: batch.supplierInfo
-      }))
-
-      await supabase.from('product_batches').insert(batchesData)
-    }
-
-    return this.getById(data.id)
+    return saveProduct(product)
   },
 
   async update(id: string, product: Partial<Product>): Promise<Product> {
-    const { error } = await supabase
-      .from('products')
-      .update({
-        name: product.name,
-        sku: product.sku,
-        barcode: product.barcode,
-        price: product.price,
-        cost: product.cost,
-        stock: product.stock,
-        min_stock: product.minStock,
-        category: product.category,
-        brand: product.brand,
-        volume_ml: product.volumeMl,
-        abv: product.abv,
-        age_restricted: product.ageRestricted ?? true,
-        description: product.description,
-        image: product.image,
-        taxable: product.taxable,
-        active: product.active,
-        is_weight_based: product.isWeightBased,
-        price_per_unit: product.pricePerUnit,
-        unit: product.unit,
-        track_inventory: product.trackInventory
-      })
-      .eq('id', id)
-
-    if (error) throw error
-
-    // Update batches if provided
-    if (product.batches) {
-      // Delete existing batches
-      await supabase.from('product_batches').delete().eq('product_id', id)
-      
-      // Insert new batches
-      if (product.batches.length > 0) {
-        const batchesData = product.batches.map(batch => ({
-          product_id: id,
-          batch_number: batch.batchNumber,
-          manufacturing_date: batch.manufacturingDate?.toISOString().split('T')[0] ?? null,
-          expiry_date: batch.expiryDate?.toISOString().split('T')[0] ?? null,
-          quantity: batch.quantity,
-          cost_price: batch.costPrice,
-          supplier_info: batch.supplierInfo
-        }))
-
-        await supabase.from('product_batches').insert(batchesData)
-      }
-    }
-
-    return this.getById(id)
+    return saveProduct(product, id)
   },
 
   async delete(id: string): Promise<void> {
@@ -256,6 +204,7 @@ export const productsService = {
       isWeightBased: data.is_weight_based ?? false,
       pricePerUnit: data.price_per_unit || undefined,
       unit: data.unit || undefined,
+      trackInventory: data.track_inventory ?? true,
       batches: data.product_batches?.map(batch => ({
         id: batch.id,
         batchNumber: batch.batch_number,
@@ -273,8 +222,7 @@ export const productsService = {
 
 export const suppliersService = {
   async getAll(): Promise<Supplier[]> {
-    const { data, error } = await supabase.from('suppliers').select('*').order('name')
-    if (error) throw error
+    const data = await fetchAllRows((from, to) => supabase.from('suppliers').select('*').order('name').order('id').range(from, to))
     return data.map(supplier => ({
       id: supplier.id,
       name: supplier.name,
@@ -356,6 +304,15 @@ function mapCashierShift(row: CashierShiftRow): CashierShift {
 }
 
 export const cashierShiftsService = {
+  async getAll(closedOnly = false): Promise<CashierShift[]> {
+    const data = await fetchAllRows((from, to) => {
+      let query = supabase.from('cashier_shifts').select('*');
+      if (closedOnly) query = query.eq('status', 'closed').not('closed_at', 'is', null);
+      return query.order('opened_at', { ascending: false }).order('id').range(from, to);
+    });
+    return data.map(mapCashierShift);
+  },
+
   async getActive(userId: string): Promise<CashierShift | null> {
     const { data, error } = await supabase.from('cashier_shifts')
       .select('*').eq('user_id', userId).eq('status', 'open').maybeSingle()
@@ -457,11 +414,12 @@ function mapStockIncident(row: Database['public']['Tables']['stock_incidents']['
 
 export const stockIncidentsService = {
   async getAll(): Promise<StockIncident[]> {
-    const { data, error } = await supabase
+    const data = await fetchAllRows((from, to) => supabase
       .from('stock_incidents')
       .select('*')
       .order('created_at', { ascending: false })
-    if (error) throw error
+      .order('id').range(from, to)
+    )
     return data.map(mapStockIncident)
   },
 
@@ -527,10 +485,11 @@ function mapBusinessDocument(row: Database['public']['Tables']['business_documen
 
 export const businessDocumentsService = {
   async getAll(): Promise<BusinessDocument[]> {
-    const { data, error } = await supabase.from('business_documents')
+    const data = await fetchAllRows((from, to) => supabase.from('business_documents')
       .select('*')
       .order('created_at', { ascending: false })
-    if (error) throw error
+      .order('id').range(from, to)
+    )
     return data.map(mapBusinessDocument)
   },
 
@@ -756,13 +715,11 @@ function mapPurchaseOrderItem(row: PurchaseOrderItemRow): PurchaseOrderItem {
 
 export const purchaseOrdersService = {
   async getAll(): Promise<PurchaseOrder[]> {
-    const [{ data: orders, error: orderError }, { data: items, error: itemError }, suppliers] = await Promise.all([
-      supabase.from('purchase_orders').select('*').order('created_at', { ascending: false }),
-      supabase.from('purchase_order_items').select('*'),
+    const [orders, items, suppliers] = await Promise.all([
+      fetchAllRows((from, to) => supabase.from('purchase_orders').select('*').order('created_at', { ascending: false }).order('id').range(from, to)),
+      fetchAllRows((from, to) => supabase.from('purchase_order_items').select('*').order('id').range(from, to)),
       suppliersService.getAll()
     ])
-    if (orderError) throw orderError
-    if (itemError) throw itemError
     const supplierNames = new Map(suppliers.map(supplier => [supplier.id, supplier.name]))
     const itemsByOrder = new Map<string, PurchaseOrderItem[]>()
     items.forEach(row => {
@@ -809,12 +766,12 @@ export const purchaseOrdersService = {
 // Customers Service
 export const customersService = {
   async getAll(): Promise<Customer[]> {
-    const { data, error } = await supabase
+    const data = await fetchAllRows((from, to) => supabase
       .from('customers')
       .select('*')
       .order('name')
-
-    if (error) throw error
+      .order('id').range(from, to)
+    )
 
     return data.map(customer => ({
       id: customer.id,
@@ -913,15 +870,33 @@ export const customersService = {
   }
 }
 
+async function findRecordedSale(sale: Omit<Sale, 'id'>): Promise<Sale | null> {
+  const { data, error } = await supabase.from('sales').select('*')
+    .eq('invoice_number', sale.invoiceNumber).maybeSingle();
+  if (error) throw error;
+  if (!data) return null;
+  const recorded = mapSaleRow(data);
+  const lines = (items: CartItem[]) => JSON.stringify(items.map(item => [
+    item.product.id, item.quantity, item.weight ?? 1, item.discount || 0,
+  ]));
+  if (recorded.cashierId !== sale.cashierId || recorded.customerId !== sale.customerId
+      || recorded.paymentMethod !== sale.paymentMethod || recorded.status !== sale.status
+      || recorded.lipwaPaymentAttemptId !== sale.lipwaPaymentAttemptId
+      || recorded.total !== roundMoney(sale.total) || lines(recorded.items) !== lines(sale.items)) {
+    throw new Error('This invoice was already saved with different details. Check Transactions before taking another payment.');
+  }
+  return recorded;
+}
+
 // Sales Service
 export const salesService = {
   async getAll(): Promise<Sale[]> {
-    const { data, error } = await supabase
+    const data = await fetchAllRows((from, to) => supabase
       .from('sales')
       .select('*')
       .order('created_at', { ascending: false })
-
-    if (error) throw error
+      .order('id').range(from, to)
+    )
 
     return data.map(mapSaleRow);
   },
@@ -937,6 +912,8 @@ export const salesService = {
   },
 
   async create(sale: Omit<Sale, 'id'>): Promise<Sale> {
+    const recorded = await findRecordedSale(sale);
+    if (recorded) return recorded;
     const { data, error } = await supabase
       .from('sales')
       .insert({
@@ -969,33 +946,14 @@ export const salesService = {
       .select()
       .single()
 
-    if (error) throw error
-
-    return {
-      id: data.id,
-      invoiceNumber: data.invoice_number,
-      customerId: data.customer_id || undefined,
-      customerName: data.customer_name || undefined,
-      items: data.items as unknown as CartItem[],
-      subtotal: data.subtotal || 0,
-      discountAmount: data.discount_amount || 0,
-      taxAmount: data.tax_amount || 0,
-      total: data.total || 0,
-      paymentMethod: data.payment_method as Sale['paymentMethod'],
-      cardDetails: mapCardDetails(data.card_details),
-      status: data.status as Sale['status'],
-      cashier: data.cashier || '',
-      cashierId: data.cashier_id || undefined,
-      tableName: data.table_name || undefined,
-      timestamp: dateFromDb(data.created_at),
-      receiptNumber: data.receipt_number || '',
-      notes: data.notes || undefined,
-      ageVerified: data.age_verified ?? false,
-      shiftId: data.shift_id || undefined,
-      lipwaPaymentAttemptId: data.lipwa_payment_attempt_id || undefined,
-      appliedDiscounts: data.applied_discounts as unknown as Sale['appliedDiscounts'],
-      freeGifts: data.free_gifts as unknown as Sale['freeGifts']
+    if (error) {
+      // An HTTP response can be lost after the database has committed. Reuse the
+      // reserved invoice on retry and recover that sale without deducting again.
+      const recovered = await findRecordedSale(sale);
+      if (recovered) return recovered;
+      throw error;
     }
+    return mapSaleRow(data);
   },
 
   async delete(id: string): Promise<void> {
@@ -1011,12 +969,12 @@ export const salesService = {
 // Discounts Service
 export const discountsService = {
   async getAll(): Promise<Discount[]> {
-    const { data, error } = await supabase
+    const data = await fetchAllRows((from, to) => supabase
       .from('discounts')
       .select('*')
       .order('name')
-
-    if (error) throw error
+      .order('id').range(from, to)
+    )
 
     return data.map(discount => ({
       id: discount.id,
@@ -1026,8 +984,8 @@ export const discountsService = {
       value: discount.value || 0,
       conditions: discount.conditions as unknown as DiscountCondition[],
       freeGiftProducts: discount.free_gift_products || undefined,
-      minAmount: discount.min_amount || undefined,
-      maxDiscount: discount.max_discount || undefined,
+      minAmount: discount.min_amount ?? undefined,
+      maxDiscount: discount.max_discount ?? undefined,
       validFrom: dateFromDb(discount.valid_from),
       validTo: dateFromDb(discount.valid_to),
       validDays: discount.valid_days || undefined,
@@ -1066,8 +1024,8 @@ export const discountsService = {
       value: data.value || 0,
       conditions: data.conditions as unknown as DiscountCondition[],
       freeGiftProducts: data.free_gift_products || undefined,
-      minAmount: data.min_amount || undefined,
-      maxDiscount: data.max_discount || undefined,
+      minAmount: data.min_amount ?? undefined,
+      maxDiscount: data.max_discount ?? undefined,
       validFrom: dateFromDb(data.valid_from),
       validTo: dateFromDb(data.valid_to),
       validDays: data.valid_days || undefined,
@@ -1085,12 +1043,12 @@ export const discountsService = {
         type: discount.type,
         value: discount.value,
         conditions: discount.conditions as unknown as Json,
-        free_gift_products: discount.freeGiftProducts,
-        min_amount: discount.minAmount,
-        max_discount: discount.maxDiscount,
+        free_gift_products: 'freeGiftProducts' in discount ? discount.freeGiftProducts ?? null : undefined,
+        min_amount: 'minAmount' in discount ? discount.minAmount ?? null : undefined,
+        max_discount: 'maxDiscount' in discount ? discount.maxDiscount ?? null : undefined,
         valid_from: discount.validFrom?.toISOString(),
         valid_to: discount.validTo?.toISOString(),
-        valid_days: discount.validDays,
+        valid_days: 'validDays' in discount ? discount.validDays ?? null : undefined,
         active: discount.active
       })
       .eq('id', id)
@@ -1107,8 +1065,8 @@ export const discountsService = {
       value: data.value || 0,
       conditions: data.conditions as unknown as DiscountCondition[],
       freeGiftProducts: data.free_gift_products || undefined,
-      minAmount: data.min_amount || undefined,
-      maxDiscount: data.max_discount || undefined,
+      minAmount: data.min_amount ?? undefined,
+      maxDiscount: data.max_discount ?? undefined,
       validFrom: dateFromDb(data.valid_from),
       validTo: dateFromDb(data.valid_to),
       validDays: data.valid_days || undefined,
@@ -1158,7 +1116,7 @@ export const settingsService = {
       receiptPrinter: data.receipt_printer ?? true,
       theme: data.theme as AppSettings['theme'] || 'light',
       invoicePrefix: data.invoice_prefix || 'INV',
-      invoiceCounter: data.invoice_counter || 1000
+      invoiceCounter: data.invoice_counter ?? 1000
     }
   },
 
@@ -1180,7 +1138,7 @@ export const settingsService = {
         store_address: settings.storeAddress,
         store_phone: settings.storePhone,
         store_email: settings.storeEmail,
-        store_logo: settings.storeLogo,
+        store_logo: 'storeLogo' in settings ? settings.storeLogo ?? null : undefined,
         tax_rate: settings.taxRate,
         currency: CURRENCY,
         interface_mode: settings.interfaceMode,
@@ -1210,7 +1168,7 @@ export const settingsService = {
       receiptPrinter: data.receipt_printer ?? true,
       theme: data.theme as AppSettings['theme'] || 'light',
       invoicePrefix: data.invoice_prefix || 'INV',
-      invoiceCounter: data.invoice_counter || 1000
+      invoiceCounter: data.invoice_counter ?? 1000
     }
   }
 }
@@ -1218,23 +1176,21 @@ export const settingsService = {
 // Users Service
 export const usersService = {
   async getAll(): Promise<User[]> {
-    const [profileResult, membershipResult] = await Promise.all([
-      supabase.from('users').select('*').order('name'),
-      supabase.from('business_memberships').select('user_id, business_id, role, active'),
+    const [profiles, memberships] = await Promise.all([
+      fetchAllRows((from, to) => supabase.from('users').select('*').order('name').order('id').range(from, to)),
+      fetchAllRows((from, to) => supabase.from('business_memberships').select('user_id, business_id, role, active').order('user_id').range(from, to)),
     ])
-    if (profileResult.error) throw profileResult.error
-    if (membershipResult.error) throw membershipResult.error
 
-    const businessIds = [...new Set(membershipResult.data.map(membership => membership.business_id))]
+    const businessIds = [...new Set(memberships.map(membership => membership.business_id))]
     const businessResult = businessIds.length
       ? await supabase.from('businesses').select('id, name').in('id', businessIds)
       : { data: [], error: null }
     if (businessResult.error) throw businessResult.error
 
-    const membershipByUser = new Map(membershipResult.data.map(membership => [membership.user_id, membership]))
+    const membershipByUser = new Map(memberships.map(membership => [membership.user_id, membership]))
     const businessNameById = new Map((businessResult.data || []).map(business => [business.id, business.name]))
 
-    return profileResult.data.map(user => {
+    return profiles.map(user => {
       const membership = membershipByUser.get(user.id)
       const isPlatformOwner = user.is_platform_owner === true
       return {
@@ -1326,15 +1282,15 @@ export const usersService = {
 // Sales Tabs Service
 export const salesTabsService = {
   async getAll(): Promise<SalesTab[]> {
-    const { data, error } = await supabase
+    const data = await fetchAllRows((from, to) => supabase
       .from('sales_tabs')
       .select(`
         *,
         selected_customer:customers(*)
       `)
       .order('created_at')
-
-    if (error) throw error
+      .order('id').range(from, to)
+    )
 
     return data.map(tab => ({
       id: tab.id,

@@ -1,4 +1,4 @@
-import { isValidElement } from 'react';
+import { isValidElement, useEffect } from 'react';
 import type { ComponentProps, ReactElement, ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CartItem, Product, User } from '../../types';
@@ -12,7 +12,7 @@ import { CashierPinModal } from '../auth/CashierPinModal';
 const fixture = vi.hoisted(() => ({
   hooks: [] as unknown[], index: 0,
   user: { id: 'signed-in-user' } as { id: string } | null,
-  profile: { id: 'signed-in-user', name: 'Signed-in staff', role: 'admin' } as Pick<User, 'id' | 'name' | 'role'> | null,
+  profile: { id: 'signed-in-user', name: 'Signed-in staff', role: 'admin' } as Pick<User, 'id' | 'name' | 'role' | 'phone'> | null,
   cart: [] as CartItem[],
   dispatch: vi.fn(), confirm: vi.fn(), warning: vi.fn(), updateTab: vi.fn(), getShift: vi.fn(), createSale: vi.fn(),
 }));
@@ -23,6 +23,11 @@ vi.mock('react', async importOriginal => ({
   ...await importOriginal<typeof import('react')>(),
   useEffect: vi.fn(),
   useCallback: (callback: unknown) => callback,
+  useRef: (initial: unknown) => {
+    const index = fixture.index++;
+    if (!(index in fixture.hooks)) fixture.hooks[index] = { current: initial };
+    return fixture.hooks[index];
+  },
   useState: (initial: unknown) => {
     const index = fixture.index++;
     if (!(index in fixture.hooks)) fixture.hooks[index] = initial;
@@ -166,5 +171,71 @@ describe('cashier-only automatic confirmations', () => {
     terminalPart<ComponentProps<typeof ProductGrid>>(renderTerminal(), ProductGrid).props.onAddToCart(product);
     expect(fixture.dispatch).not.toHaveBeenCalled();
     expect(hasPin(renderTerminal())).toBe(false);
+  });
+
+  it('keeps the payment and PIN confirmation through a same-cashier profile refresh', async () => {
+    const cashier = { id: 'signed-in-user', name: 'Cashier', role: 'cashier' as const, phone: '+254712345678' };
+    fixture.profile = cashier;
+    renderCheckout();
+    vi.mocked(useEffect).mock.calls[0][0]();
+    button(renderCheckout(), 'Confirm order & continue to payment').props.onClick();
+    button(renderCheckout(), 'Bank').props.onClick();
+    await button(renderCheckout(), 'Confirm cashier PIN').props.onClick();
+    terminalPart<ComponentProps<typeof CashierPinModal>>(renderCheckout(), CashierPinModal).props.onSuccess(cashier.id);
+    for (const profile of [null, cashier]) {
+      fixture.profile = profile;
+      vi.mocked(useEffect).mockClear();
+      renderCheckout();
+      vi.mocked(useEffect).mock.calls[0][0]();
+    }
+    const completed = button(renderCheckout(), 'Complete payment');
+    expect(completed.props.disabled).toBe(false);
+    await completed.props.onClick();
+    expect(fixture.createSale).toHaveBeenCalledWith(expect.objectContaining({
+      paymentMethod: 'bank', cashierId: cashier.id, shiftId: 'staff-shift', total: 50,
+    }));
+  });
+
+  it('serializes rapid payment clicks so only one sale is submitted', async () => {
+    let releaseShift!: (value: { id: string }) => void;
+    fixture.getShift.mockReturnValue(new Promise(resolve => { releaseShift = resolve; }));
+    button(renderCheckout(), 'Confirm order & continue to payment').props.onClick();
+    button(renderCheckout(), 'Bank').props.onClick();
+    const payment = button(renderCheckout(), 'Complete payment');
+    const first = payment.props.onClick();
+    const second = payment.props.onClick();
+    expect(fixture.getShift).toHaveBeenCalledOnce();
+    releaseShift({ id: 'staff-shift' });
+    await Promise.all([first, second]);
+    expect(fixture.createSale).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the same invoice when retrying a failed payment record', async () => {
+    fixture.createSale.mockRejectedValueOnce(new Error('Network response lost'));
+    button(renderCheckout(), 'Confirm order & continue to payment').props.onClick();
+    button(renderCheckout(), 'Bank').props.onClick();
+    await button(renderCheckout(), 'Complete payment').props.onClick();
+    expect(fixture.dispatch).not.toHaveBeenCalledWith({ type: 'CLEAR_CART' });
+    await button(renderCheckout(), 'Complete payment').props.onClick();
+    expect(fixture.createSale).toHaveBeenCalledTimes(2);
+    expect(fixture.createSale.mock.calls[0][0].invoiceNumber).toBe(fixture.createSale.mock.calls[1][0].invoiceNumber);
+  });
+
+  it('checks all weighted cart lines before adding more of the same product', () => {
+    const weighed = { ...product, isWeightBased: true, stock: 1, pricePerUnit: 100, trackInventory: true };
+    fixture.cart = [{ product: weighed, quantity: 1, weight: 0.75, discount: 0, discountType: 'fixed', subtotal: 75 }];
+    terminalPart<ComponentProps<typeof ProductGrid>>(renderTerminal(), ProductGrid).props.onAddToCart(weighed, 0.5);
+    expect(fixture.dispatch).not.toHaveBeenCalled();
+    expect(fixture.warning).toHaveBeenCalled();
+  });
+
+  it('keeps the cart and never records a sale if the shift is closed at payment', async () => {
+    fixture.getShift.mockResolvedValue(null);
+    button(renderCheckout(), 'Confirm order & continue to payment').props.onClick();
+    button(renderCheckout(), 'Bank').props.onClick();
+    await button(renderCheckout(), 'Complete payment').props.onClick();
+    expect(fixture.createSale).not.toHaveBeenCalled();
+    expect(fixture.dispatch).not.toHaveBeenCalledWith({ type: 'CLEAR_CART' });
+    expect(fixture.warning).toHaveBeenCalledWith('This sale cannot be completed without an open cashier shift.');
   });
 });

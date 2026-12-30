@@ -17,7 +17,8 @@ const isDraftSale = (sale: Sale) => {
 };
 
 export function TransactionsManager() {
-  const { state } = useApp();
+  const { state, refreshData } = useApp();
+  const [refreshing, setRefreshing] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [paymentFilter, setPaymentFilter] = useState('all');
@@ -125,6 +126,14 @@ export function TransactionsManager() {
         </div>
         
         <div className="flex items-center space-x-3">
+          <button
+            type="button"
+            onClick={async () => { setRefreshing(true); try { await refreshData(); } finally { setRefreshing(false); } }}
+            disabled={refreshing}
+            className="btn btn-secondary btn-md"
+          >
+            <RefreshCw className={`mr-2 h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} /> Refresh sales
+          </button>
           <button
             onClick={exportTransactions}
             className="flex items-center space-x-2 px-4 py-2 bg-gradient-to-r from-rose-900 to-amber-600 text-white rounded-xl hover:from-rose-950 hover:to-amber-700 transition-all font-medium shadow-lg hover:shadow-xl"

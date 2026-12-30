@@ -1,3 +1,5 @@
+import { cartStockQuantity } from '../../lib/cartStock';
+import { calculateSaleTotals } from '../../lib/saleTotals';
 import { useCallback, useEffect, useState } from 'react';
 import { ShoppingCart } from 'lucide-react';
 import { ProductGrid } from './ProductGrid';
@@ -12,8 +14,9 @@ import { swalConfig } from '../../lib/sweetAlert';
 import { BillPrint } from './BillPrint';
 import { CashierPinModal } from '../auth/CashierPinModal';
 import { getSaleLabel } from '../../lib/businessTypes';
+import { CashierShiftGate } from './CashierShiftGate';
 
-export function POSTerminal() {
+export function POSTerminal({ onOpenShift = () => {} }: { onOpenShift?: () => void } = {}) {
   const { state, dispatch } = useApp();
   const saleLabel = getSaleLabel(state.settings.businessType);
   const { user, profile } = useAuth();
@@ -33,10 +36,12 @@ export function POSTerminal() {
   const cartTotal = state.cart.reduce((sum, item) => sum + item.subtotal, 0);
 
   const addProductToCart = useCallback((product: Product, weight: number | undefined, cashierId: string, cashier: string) => {
-    const requestedStock = product.isWeightBased ? weight || 0 : 1;
-    if (product.trackInventory !== false && product.stock <= 0) return;
-    if (product.trackInventory !== false && product.isWeightBased && requestedStock > product.stock) {
-      swalConfig.warning(`Only ${product.stock} ${product.unit || 'units'} of ${product.name} are in stock.`);
+    const latestProduct = state.products.find(entry => entry.id === product.id) || product;
+    const increment = product.isWeightBased ? weight ?? 0 : 1;
+    if (!Number.isFinite(increment) || increment <= 0) return;
+    const requestedStock = cartStockQuantity(state.cart, product.id) + increment;
+    if (latestProduct.trackInventory !== false && requestedStock > latestProduct.stock + 1e-9) {
+      swalConfig.warning(`Only ${latestProduct.stock} ${product.unit || 'units'} of ${product.name} are in stock.`);
       return;
     }
 
@@ -57,7 +62,7 @@ export function POSTerminal() {
         : Math.min(existingItem.discount || 0, nextTotal);
       
       // Only check stock limits if inventory tracking is enabled
-      if (product.trackInventory === false || newQuantity <= product.stock) {
+      if (latestProduct.trackInventory === false || requestedStock <= latestProduct.stock + 1e-9) {
         const updatedItem = {
           ...existingItem,
           quantity: newQuantity,
@@ -87,7 +92,7 @@ export function POSTerminal() {
       dispatch({ type: 'ADD_TO_CART', payload: newItem });
     }
 
-  }, [dispatch, state.cart]);
+  }, [dispatch, state.cart, state.products]);
 
   const addToCart = (product: Product, weight?: number) => {
     if (!user || !profile || profile.id !== user.id) return;
@@ -190,18 +195,11 @@ export function POSTerminal() {
     setShowBillCashierPin(true);
   };
 
-  const billSubtotal = state.cart.reduce((sum, item) => {
-    const price = item.product.isWeightBased
-      ? (item.product.pricePerUnit || 0) * (item.weight || 1)
-      : item.product.price;
-    return sum + (price * item.quantity);
-  }, 0);
-  const billDiscount = state.cart.reduce((sum, item) => sum + (item.discount || 0), 0);
-  const billTax = (billSubtotal - billDiscount) * (state.settings.taxRate / 100);
-  const billTotal = billSubtotal - billDiscount + billTax;
+  const { subtotal: billSubtotal, discountAmount: billDiscount, taxAmount: billTax, total: billTotal } = calculateSaleTotals(state.cart, state.settings.taxRate);
 
   return (
-    <div className="relative flex h-full min-h-[34rem] flex-row bg-gray-50 lg:min-h-0">
+    <CashierShiftGate onOpenShift={onOpenShift}>
+    <div className="relative flex h-full min-h-0 flex-col bg-gray-50 lg:flex-row">
       <SalesTabManager />
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <ProductGrid onAddToCart={addToCart} />
@@ -272,5 +270,6 @@ export function POSTerminal() {
         )}
       </div>
     </div>
+    </CashierShiftGate>
   );
 }

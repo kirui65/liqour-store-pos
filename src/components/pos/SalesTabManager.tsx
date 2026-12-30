@@ -121,9 +121,9 @@ export function SalesTabManager() {
   };
 
   return (
-    <div className="w-16 bg-white border-r border-gray-200 flex flex-col h-full">
-      {/* Sale Buttons with Rotated Text */}
-      <div className="flex-1 overflow-y-auto py-2 space-y-1">
+    <div className="flex w-full shrink-0 items-center border-b border-gray-200 bg-white lg:h-full lg:w-16 lg:flex-col lg:border-b-0 lg:border-r">
+      {/* Scroll horizontally on phones, vertically on desktop. */}
+      <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto px-3 py-2 lg:w-full lg:flex-col lg:gap-1 lg:overflow-x-hidden lg:overflow-y-auto lg:px-0">
         {state.salesTabs.map((tab) => {
           const isActive = state.activeSalesTab === tab.id;
           const itemCount = getItemCount(tab);
@@ -136,22 +136,22 @@ export function SalesTabManager() {
             : tab.name;
           
           return (
-            <div key={tab.id} className="group relative mx-auto flex flex-col items-center">
+            <div key={tab.id} className="group relative flex shrink-0 items-center rounded-lg bg-gray-100 lg:mx-auto lg:flex-col lg:bg-transparent">
               <button
                 type="button"
                 onClick={() => switchTab(tab.id)}
                 aria-pressed={isActive}
                 aria-label={`Switch to ${displayName}${itemCount > 0 ? `, ${itemCount} items` : ', no items'}`}
                 title={`${displayName} · ${itemCount} items`}
-                className={`relative flex h-20 w-12 items-center justify-center rounded-md text-xs font-medium transition-all ${
+                className={`relative flex h-11 items-center justify-center rounded-lg px-3 text-xs font-medium transition-all lg:h-20 lg:w-12 lg:rounded-md lg:px-0 ${
                   isActive
                     ? 'bg-amber-600 text-white shadow-lg'
                     : 'bg-gray-100 text-gray-700 hover:bg-gray-200 hover:shadow-md'
                 }`}
               >
-                {/* Rotated Text Label */}
-                <div className="transform rotate-90 whitespace-nowrap">
-                  <span className="inline-block max-w-[4.5rem] overflow-hidden text-ellipsis text-xs font-medium">
+                {/* Rotate labels only in the desktop sidebar. */}
+                <div className="whitespace-nowrap lg:rotate-90">
+                  <span className="inline-block max-w-40 overflow-hidden text-ellipsis text-xs font-medium lg:max-w-[4.5rem]">
                     {displayName}
                   </span>
                 </div>
@@ -176,8 +176,8 @@ export function SalesTabManager() {
                     }}
                     aria-label={`Close ${tab.name}`}
                     title={`Close ${tab.name}`}
-                    className={`absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full bg-red-600 text-white shadow transition-colors hover:bg-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 ${
-                      isActive ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
+                    className={`flex h-11 w-9 items-center justify-center rounded-lg text-gray-500 transition-colors hover:bg-red-100 hover:text-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 lg:absolute lg:-bottom-1 lg:-right-1 lg:h-5 lg:w-5 lg:rounded-full lg:bg-red-600 lg:text-white lg:shadow lg:hover:bg-red-700 ${
+                      isActive ? 'opacity-100' : 'lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100'
                     }`}
                   >
                     <X className="h-3 w-3" />
@@ -189,11 +189,11 @@ export function SalesTabManager() {
       </div>
 
       {/* Add New Sale Button */}
-      <div className="p-1 border-t border-gray-100">
+      <div className="shrink-0 border-l border-gray-100 p-2 lg:border-l-0 lg:border-t lg:p-1">
         <button
           type="button"
           onClick={openNewTableDialog}
-          className="w-12 h-10 bg-green-600 hover:bg-green-700 text-white rounded-md transition-colors flex items-center justify-center mx-auto"
+          className="mx-auto flex h-11 w-11 items-center justify-center rounded-lg bg-green-600 text-white transition-colors hover:bg-green-700 lg:h-10 lg:w-12 lg:rounded-md"
           title={`Open ${saleLabel.toLowerCase()}`}
           aria-label={`Open a new ${saleLabel.toLowerCase()} bill`}
         >

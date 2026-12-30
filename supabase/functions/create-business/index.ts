@@ -63,6 +63,13 @@ Deno.serve(async request => {
   if (!managerName || !username || !/^\S+@\S+\.\S+$/.test(email) || password.length < 8) {
     return respond(400, { error: 'Enter the manager’s name, username, valid email, and a password of at least 8 characters.' })
   }
+  const { data: existingUsername, error: usernameError } = await admin
+    .from('users')
+    .select('id')
+    .eq('username', username)
+    .maybeSingle()
+  if (usernameError) return respond(500, { error: 'Could not check username availability. Try again.' })
+  if (existingUsername) return respond(409, { error: 'This username is already in use. Choose a different manager username.' })
 
   let businessId = existingBusinessId
   let createdBusiness = false

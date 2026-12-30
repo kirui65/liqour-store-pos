@@ -21,8 +21,9 @@ export function CustomerDetailModal({ customer, onClose }: CustomerDetailModalPr
       .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
   }, [state.sales, customer.id]);
 
-  const totalTransactions = customerTransactions.length;
-  const totalSpent = customerTransactions.reduce((sum, sale) => sum + sale.total, 0);
+  const completedTransactions = customerTransactions.filter(sale => (sale.status === 'completed' || sale.status === 'credit') && !sale.notes?.startsWith('DRAFT_SALE'));
+  const totalTransactions = completedTransactions.length;
+  const totalSpent = completedTransactions.reduce((sum, sale) => sum + sale.total, 0);
   const averageTransaction = totalTransactions > 0 ? totalSpent / totalTransactions : 0;
   const creditAvailable = customer.creditLimit - customer.creditUsed;
 

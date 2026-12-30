@@ -41,7 +41,7 @@ function canAccessView(role: string | undefined, view: string, isPlatformOwner =
 
 function AppContent() {
   const { user, profile, loading } = useAuth();
-  const { state } = useApp();
+  const { state, refreshData } = useApp();
   const [currentView, setCurrentView] = useState('pos');
   const [passwordSetupRequired, setPasswordSetupRequired] = useState(() => new URLSearchParams(window.location.search).get('password_setup') === '1');
   const userId = user?.id;
@@ -61,6 +61,8 @@ function AppContent() {
   useEffect(() => {
     if (!canAccessView(userRole, currentView, profile?.isPlatformOwner)) setCurrentView('pos');
   }, [currentView, userRole, profile?.isPlatformOwner]);
+
+  useEffect(() => { void refreshData(); }, [activeView, refreshData]);
 
   useEffect(() => {
     if (loading) return;
@@ -139,7 +141,7 @@ function AppContent() {
   const renderCurrentView = () => {
     switch (activeView) {
       case 'pos':
-        return <POSTerminal />;
+        return <POSTerminal onOpenShift={() => setCurrentView('shifts')} />;
       case 'shifts':
         return <CashierShiftManager />;
       case 'spotchecks':
@@ -171,13 +173,19 @@ function AppContent() {
       case 'settings':
         return <Settings />;
       default:
-        return <POSTerminal />;
+        return <POSTerminal onOpenShift={() => setCurrentView('shifts')} />;
     }
   };
 
   return (
-    <div className="flex h-screen min-h-0 flex-col overflow-hidden bg-gray-50">
+    <div className="flex h-dvh min-h-0 flex-col overflow-hidden bg-gray-50">
       <Header currentView={activeView} onViewChange={setCurrentView} />
+      {state.error && (
+        <div role="alert" className="flex shrink-0 items-center justify-between gap-3 bg-rose-50 px-4 py-2 text-sm text-rose-800">
+          <span>{state.error}</span>
+          <button type="button" onClick={() => void refreshData()} className="font-semibold underline">Retry refresh</button>
+        </div>
+      )}
       <main className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <Suspense fallback={<div className="flex h-full items-center justify-center"><div className="h-12 w-12 animate-spin rounded-full border-b-2 border-amber-600" /></div>}>
           {renderCurrentView()}

@@ -124,6 +124,16 @@ Deno.serve(async request => {
     if (password.length < 8) return respond(400, { error: 'Password must be at least 8 characters long.' })
   }
 
+  const { data: existingUsername, error: usernameError } = await admin
+    .from('users')
+    .select('id')
+    .eq('username', username)
+    .maybeSingle()
+  if (usernameError) return respond(500, { error: 'Could not check username availability. Try again.' })
+  if (existingUsername) return respond(409, { error: isCashier
+    ? 'An account already uses this cashier phone number. Edit the existing account or use a different phone number.'
+    : 'This username is already in use. Choose a different staff username.' })
+
   const accountAttributes = isCashier
     ? { phone, phone_confirm: true, password: pin, ban_duration: active ? 'none' : '876000h', user_metadata: { name, username } }
     : { email: emailInput, email_confirm: true, password, ban_duration: active ? 'none' : '876000h', user_metadata: { name, username } }

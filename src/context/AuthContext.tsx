@@ -147,6 +147,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         .eq('user_id', userId)
         .maybeSingle()
       if (membershipError) throw membershipError
+      if (requestId !== profileRequest.current) return
 
       const isPlatformOwner = data.is_platform_owner === true
       let businessName: string | undefined
@@ -157,6 +158,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           .eq('id', membership.business_id)
           .maybeSingle()
         if (businessError) throw businessError
+        if (requestId !== profileRequest.current) return
         const setupPaid = Boolean(business?.billing_exempt || business?.onboarding_fee_paid_at || business?.onboarding_fee_waived_at)
         const subscriptionCurrent = Boolean(business?.billing_exempt || (
           business?.subscription_expires_at && new Date(business.subscription_expires_at).getTime() > Date.now()
@@ -176,6 +178,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         throw new Error('This account is not assigned to an active business.')
       }
 
+      if (requestId !== profileRequest.current) return
       setProfile({
         id: data.id,
         username: data.username,
@@ -404,8 +407,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return
     }
 
-    const updatedProfile = await usersService.update(user.id, updates)
-    setProfile(updatedProfile)
+    const updatedProfile = await usersService.update(user.id, { ...profile, ...updates })
+    setProfile(current => current?.id === updatedProfile.id ? { ...current, ...updatedProfile } : current)
   }
 
   const value = {

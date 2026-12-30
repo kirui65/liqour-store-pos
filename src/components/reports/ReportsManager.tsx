@@ -25,7 +25,7 @@ export function ReportsManager() {
 
   useEffect(() => {
     if (!profile) return;
-    cashierShiftsService.getRecent(profile.id, true, 1000)
+    cashierShiftsService.getAll()
       .then(setRecentShifts)
       .catch(error => console.error('Unable to load shift reports:', error));
   }, [profile]);
@@ -58,12 +58,12 @@ export function ReportsManager() {
       : parseInt(dateRange) || 7;
     
     for (let i = days - 1; i >= 0; i--) {
-      const date = format(subDays(validEndDate, i), 'MM/dd');
+      const date = format(subDays(validEndDate, i), 'yyyy-MM-dd');
       salesByDay[date] = { date, sales: 0, transactions: 0 };
     }
 
     filteredSales.forEach(sale => {
-      const date = format(new Date(sale.timestamp), 'MM/dd');
+      const date = format(new Date(sale.timestamp), 'yyyy-MM-dd');
       if (salesByDay[date]) {
         salesByDay[date].sales += sale.total;
         salesByDay[date].transactions += 1;
@@ -87,7 +87,7 @@ export function ReportsManager() {
             revenue: 0,
           };
         }
-        productSales[productId].quantity += item.quantity;
+        productSales[productId].quantity += item.quantity * (item.product.isWeightBased ? item.weight ?? 1 : 1);
         productSales[productId].revenue += item.subtotal;
       });
     });

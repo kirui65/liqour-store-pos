@@ -5,6 +5,7 @@ import {
 import { useAuth } from './AuthContext';
 import { supabase } from '../lib/supabase';
 import { CURRENCY, getSaleLabel } from '../lib/businessTypes';
+import { startBusinessDataSync } from '../lib/businessDataSync';
 import {
   productsService,
   customersService,
@@ -32,6 +33,7 @@ interface AppState {
 }
 
 type AppAction =
+  | { type: 'RESET_ACCOUNT'; payload: User | null }
   | { type: 'SET_LOADING'; payload: boolean }
   | { type: 'SET_ERROR'; payload: string | null }
   | { type: 'SET_PRODUCTS'; payload: Product[] }
@@ -65,7 +67,7 @@ type AppAction =
   | { type: 'SET_ACTIVE_SALES_TAB'; payload: string }
   | { type: 'SET_SALES_TABS'; payload: SalesTab[] };
 
-const initialState: AppState = {
+export const initialState: AppState = {
   products: [],
   customers: [],
   sales: [],
@@ -106,8 +108,10 @@ function syncActiveSalesTab(state: AppState, cart = state.cart, selectedCustomer
   };
 }
 
-function appReducer(state: AppState, action: AppAction): AppState {
+export function appReducer(state: AppState, action: AppAction): AppState {
   switch (action.type) {
+    case 'RESET_ACCOUNT':
+      return { ...initialState, currentUser: action.payload };
     case 'SET_LOADING':
       return { ...state, loading: action.payload };
     case 'SET_ERROR':
@@ -250,6 +254,7 @@ function appReducer(state: AppState, action: AppAction): AppState {
 const AppContext = createContext<{
   state: AppState;
   dispatch: React.Dispatch<AppAction>;
+  refreshData: () => Promise<void>;
 } | null>(null);
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
@@ -259,17 +264,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const loadedUserId = useRef<string | null>(null);
   const observedUserId = useRef<string | null>(null);
   const loadGeneration = useRef(0);
-
-  // Set current user from auth profile
-  useEffect(() => {
-    if (profile) {
-      dispatch({ type: 'SET_CURRENT_USER', payload: profile });
-    }
-  }, [profile]);
-
-  const loadData = useCallback(async (userId: string) => {
+  const initialLoadComplete = useRef(false);
+  const pendingLoad = useRef<{ generation: number; promise: Promise<void> } | null>(null);
+  const businessSync = useRef<ReturnType<typeof startBusinessDataSync> | null>(null);
+  const loadData = useCallback((userId: string): Promise<void> => {
+    if (pendingLoad.current?.generation === loadGeneration.current) return pendingLoad.current.promise;
     const generation = ++loadGeneration.current;
     dispatch({ type: 'SET_LOADING', payload: true });
+    const promise = (async () => {
     try {
       // Load all data in parallel
       const [
@@ -308,58 +310,75 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           selectedCustomer: null,
         };
         const newTab = await salesTabsService.create(userId, initialTab);
+        if (generation !== loadGeneration.current) return;
         dispatch({ type: 'ADD_SALES_TAB', payload: newTab });
       }
 
+      initialLoadComplete.current = true;
       dispatch({ type: 'SET_ERROR', payload: null });
     } catch (error) {
+      if (generation !== loadGeneration.current) return;
       console.error('Error loading data:', error);
       dispatch({ type: 'SET_ERROR', payload: error instanceof Error ? error.message : 'Unable to load application data.' });
     } finally {
       if (generation === loadGeneration.current) dispatch({ type: 'SET_LOADING', payload: false });
     }
+    })();
+    pendingLoad.current = { generation, promise };
+    void promise.finally(() => { if (pendingLoad.current?.promise === promise) pendingLoad.current = null; });
+    return promise;
   }, [dispatch]);
 
-  // Clear account-scoped data as soon as the auth identity changes, before loading
-  // the next profile or any of its private sales and tabs.
+  const refreshData = useCallback(async () => {
+    if (!userId || profile?.id !== userId || !profile.businessId || profile.isPlatformOwner) return;
+    if (!initialLoadComplete.current) await loadData(userId);
+    else await businessSync.current?.refresh();
+  }, [userId, profile?.id, profile?.businessId, profile?.isPlatformOwner, loadData]);
+
+  // Token/PIN refreshes briefly clear the auth profile. They must not cancel
+  // an initial load or discard the signed-in cashier's open cart.
   useEffect(() => {
-    loadGeneration.current += 1;
     if (observedUserId.current !== (userId ?? null)) {
       observedUserId.current = userId ?? null;
+      loadGeneration.current += 1;
       loadedUserId.current = null;
-      dispatch({ type: 'SET_CURRENT_USER', payload: null });
-      dispatch({ type: 'SET_USERS', payload: [] });
-      dispatch({ type: 'SET_SALES', payload: [] });
-      dispatch({ type: 'SET_SALES_TABS', payload: [] });
-      dispatch({ type: 'CLEAR_CART' });
+      initialLoadComplete.current = false;
+      dispatch({ type: 'RESET_ACCOUNT', payload: null });
     }
+    if (!userId || profile?.id !== userId) return;
+    dispatch({ type: 'SET_CURRENT_USER', payload: profile });
+    const scope = [userId, profile.businessId, profile.role, profile.isPlatformOwner].join(':');
+    if (loadedUserId.current === scope) return;
+    loadedUserId.current = scope;
+    loadGeneration.current += 1;
+    initialLoadComplete.current = false;
+    dispatch({ type: 'RESET_ACCOUNT', payload: profile });
+    if (profile.businessId && !profile.isPlatformOwner) void loadData(userId);
+  }, [userId, profile, loadData]);
 
-    if (!userId) {
-      loadedUserId.current = null;
-      dispatch({ type: 'SET_PRODUCTS', payload: [] });
-      dispatch({ type: 'SET_CUSTOMERS', payload: [] });
-      dispatch({ type: 'SET_DISCOUNTS', payload: [] });
-      dispatch({ type: 'SET_CURRENT_USER', payload: null });
-      dispatch({ type: 'SET_LOADING', payload: false });
-    } else if (profile?.id === userId && profile.isPlatformOwner) {
-      loadedUserId.current = `platform:${userId}`;
-      dispatch({ type: 'SET_PRODUCTS', payload: [] });
-      dispatch({ type: 'SET_CUSTOMERS', payload: [] });
-      dispatch({ type: 'SET_SALES', payload: [] });
-      dispatch({ type: 'SET_USERS', payload: [] });
-      dispatch({ type: 'SET_DISCOUNTS', payload: [] });
-      dispatch({ type: 'SET_SALES_TABS', payload: [] });
-      dispatch({ type: 'CLEAR_CART' });
-      dispatch({ type: 'SET_LOADING', payload: false });
-    } else if (profile?.id === userId && profile.businessId && loadedUserId.current !== userId) {
-      loadedUserId.current = userId;
-      void loadData(userId);
-    }
-  }, [userId, profile?.id, profile?.businessId, profile?.isPlatformOwner, loadData, dispatch]);
+  useEffect(() => {
+    if (!userId || profile?.id !== userId || !profile.businessId || profile.isPlatformOwner) return;
+    const sync = startBusinessDataSync(({ products, customers, sales }) => {
+      if (!initialLoadComplete.current) return;
+      dispatch({ type: 'SET_PRODUCTS', payload: products });
+      dispatch({ type: 'SET_CUSTOMERS', payload: customers });
+      dispatch({ type: 'SET_SALES', payload: sales });
+      dispatch({ type: 'SET_ERROR', payload: null });
+    }, error => {
+      if (!initialLoadComplete.current) return;
+      console.error('Unable to refresh sales and stock:', error);
+      dispatch({ type: 'SET_ERROR', payload: 'Sales and stock could not be refreshed. Check your connection and refresh again.' });
+    });
+    businessSync.current = sync;
+    return () => {
+      sync.stop();
+      if (businessSync.current === sync) businessSync.current = null;
+    };
+  }, [userId, profile?.id, profile?.businessId, profile?.isPlatformOwner]);
 
   // Persist table carts continuously so an order survives logout, tab closing, or handoff.
   useEffect(() => {
-    if (!userId || !profile?.businessId || !state.activeSalesTab) return;
+    if (!userId || profile?.id !== userId || state.currentUser?.id !== userId || !profile.businessId || !state.activeSalesTab) return;
     const activeTab = state.salesTabs.find(tab => tab.id === state.activeSalesTab);
     if (!activeTab) return;
 
@@ -373,10 +392,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }, 400);
 
     return () => window.clearTimeout(timeout);
-  }, [userId, profile?.businessId, state.activeSalesTab, state.salesTabs, state.cart, state.selectedCustomer]);
+  }, [userId, profile?.id, profile?.businessId, state.currentUser?.id, state.activeSalesTab, state.salesTabs, state.cart, state.selectedCustomer]);
 
   return (
-    <AppContext.Provider value={{ state, dispatch }}>
+    <AppContext.Provider value={{ state, dispatch, refreshData }}>
       {children}
     </AppContext.Provider>
   );
@@ -404,10 +423,11 @@ export function checkDiscountEligibility(
   
   const now = new Date();
   if (now < discount.validFrom || now > discount.validTo) return false;
+  if (total < (discount.minAmount ?? 0)) return false;
 
   // Check valid days
   if (discount.validDays && discount.validDays.length > 0) {
-    const currentDay = now.getDay();
+    const currentDay = new Date(now.toLocaleString('en-US', { timeZone: 'Africa/Nairobi' })).getDay();
     if (!discount.validDays.includes(currentDay)) return false;
   }
 
@@ -442,8 +462,8 @@ function checkCondition(
       const minQuantity = condition.minQuantity || 1;
       
       for (const productId of requiredProducts) {
-        const cartItem = cart.find(item => item.product.id === productId);
-        if (!cartItem || cartItem.quantity < minQuantity) {
+        const quantity = cart.filter(item => item.product.id === productId).reduce((sum, item) => sum + item.quantity, 0);
+        if (quantity < minQuantity) {
           return false;
         }
       }

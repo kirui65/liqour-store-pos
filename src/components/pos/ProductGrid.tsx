@@ -84,25 +84,25 @@ export function ProductGrid({ onAddToCart }: ProductGridProps) {
     <>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-white">
         {/* Search and Filter Bar */}
-        <div className="p-4 lg:p-6 border-b border-gray-100 bg-white">
-          <div className="mb-4">
+        <div className="shrink-0 border-b border-gray-100 bg-white p-3 sm:p-4 lg:p-6">
+          <div className="mb-2 sm:mb-4">
             <p className="text-sm font-semibold text-gray-900">{businessProfile.label}</p>
-            <p className="mt-1 text-xs text-gray-500">{businessProfile.description}</p>
+            <p className="mt-1 hidden text-xs text-gray-500 sm:block">{businessProfile.description}</p>
           </div>
-          <div className="flex flex-col lg:flex-row gap-4">
-            <div className="relative flex-1">
-              <Search className="absolute left-4 top-1/2 transform -translate-y-1/2 text-gray-400 h-5 w-5" />
+          <div className="flex min-w-0 flex-col gap-2 sm:gap-4 lg:flex-row">
+            <div className="relative min-w-0 flex-1">
+              <Search className="absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-gray-400 sm:left-4" />
               <input
                 type="text"
                 placeholder={businessProfile.searchPlaceholder}
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                className={`input pl-12 ${isTouchMode ? 'h-14 text-lg' : 'h-12'}`}
+                className={`input h-11 pl-10 text-base sm:pl-12 ${isTouchMode ? 'sm:h-14 sm:text-lg' : 'sm:h-12'}`}
                 aria-label={businessProfile.searchPlaceholder}
               />
             </div>
             
-            <div className="relative flex items-center">
+            <div className="relative flex min-w-0 items-center lg:max-w-[50%]">
               {/* Left scroll button */}
               {showLeftScroll && (
                 <button
@@ -118,7 +118,7 @@ export function ProductGrid({ onAddToCart }: ProductGridProps) {
               {/* Categories container */}
               <div 
                 ref={categoriesRef}
-                className="flex overflow-x-auto space-x-2 lg:space-x-3 max-w-xl scrollbar-hide scroll-smooth px-6"
+                className="scrollbar-hide flex max-w-full gap-2 overflow-x-auto scroll-smooth lg:max-w-xl lg:gap-3 lg:px-6"
                 style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
               >
                 {categories.map((category) => (
@@ -129,7 +129,7 @@ export function ProductGrid({ onAddToCart }: ProductGridProps) {
                       selectedCategory === category
                         ? 'btn-primary'
                         : 'btn-secondary'
-                    } ${isTouchMode ? 'btn-lg touch-friendly' : 'btn-md'}`}
+                    } min-h-11 px-3 py-2 text-sm ${isTouchMode ? 'sm:px-6 sm:py-3 sm:text-base' : 'sm:px-4 sm:py-2.5'}`}
                     aria-pressed={selectedCategory === category}
                   >
                     {category}
@@ -153,7 +153,7 @@ export function ProductGrid({ onAddToCart }: ProductGridProps) {
         </div>
 
         {/* Product Grid */}
-        <div className="min-h-0 flex-1 overflow-auto p-4 lg:p-6">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 pb-24 sm:p-4 sm:pb-24 lg:p-6">
           {filteredProducts.length === 0 ? (
             <div className="flex flex-col items-center justify-center h-64">
               <div className="bg-gray-100 p-6 rounded-3xl mb-4">
@@ -163,10 +163,10 @@ export function ProductGrid({ onAddToCart }: ProductGridProps) {
               <p className="text-gray-400 text-sm mt-1">Try adjusting your search or filters</p>
             </div>
           ) : (
-            <div className={`grid gap-4 lg:gap-6 ${
+            <div className={`grid grid-cols-2 gap-2 sm:gap-4 lg:gap-6 ${
               isTouchMode 
-                ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4' 
-                : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6'
+                ? 'lg:grid-cols-3 xl:grid-cols-4'
+                : 'sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6'
             }`}>
               {filteredProducts.map((product) => (
                 <ProductCard
@@ -280,23 +280,24 @@ function ProductCard({ product, onAddToCart, isTouchMode, currency }: ProductCar
       type="button"
       disabled={isOutOfStock}
       aria-label={`${isOutOfStock ? 'Out of stock: ' : 'Add to cart: '}${product.name}`}
-      className={`card card-hover w-full text-left transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-amber-500 focus:ring-offset-2 disabled:cursor-not-allowed ${
+      className={`card card-hover min-w-0 w-full p-2.5 text-left transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-amber-500 focus:ring-offset-2 disabled:cursor-not-allowed ${
         isLowStock && !isOutOfStock ? 'border-orange-200 bg-orange-50' : ''
       } ${isOutOfStock ? 'border-red-200 bg-red-50 opacity-75' : ''} ${
-        isTouchMode ? 'p-4' : 'p-3'
+        isTouchMode ? 'sm:p-4' : 'sm:p-3'
       }`}
       onClick={() => onAddToCart(product)}
     >
       <div className="flex flex-col h-full">
         {/* Product Image */}
-        <div className={`bg-gray-100 rounded-2xl mb-4 flex items-center justify-center relative overflow-hidden ${
-          isTouchMode ? 'h-32' : 'h-24'
+        <div className={`relative mb-2 flex h-24 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-gray-50 sm:mb-4 sm:rounded-2xl ${
+          isTouchMode ? 'sm:h-32' : ''
         }`}>
           {product.image ? (
             <img 
               src={product.image} 
               alt=""
-              className="h-full w-full object-cover rounded-2xl" 
+              className="h-full w-full object-contain"
+              loading="lazy"
             />
           ) : (
             <Package className={`text-gray-400 ${isTouchMode ? 'h-10 w-10' : 'h-8 w-8'}`} />
@@ -331,15 +332,15 @@ function ProductCard({ product, onAddToCart, isTouchMode, currency }: ProductCar
         </div>
         
         {/* Product Info */}
-        <div className="flex-1 space-y-2">
+        <div className="min-w-0 flex-1 space-y-1 sm:space-y-2">
           <h3 className={`font-semibold text-gray-900 line-clamp-2 ${
-            isTouchMode ? 'text-base' : 'text-sm'
+            isTouchMode ? 'text-sm sm:text-base' : 'text-sm'
           }`}>
             {product.name}
           </h3>
 
           {(product.brand || product.volumeMl || product.abv !== undefined) && (
-            <p className="text-xs font-medium text-gray-500">
+            <p className="line-clamp-1 text-xs font-medium text-gray-500 sm:line-clamp-none">
               {[
                 product.brand,
                 product.volumeMl && (product.volumeMl >= 1000 && product.volumeMl % 1000 === 0
@@ -350,18 +351,18 @@ function ProductCard({ product, onAddToCart, isTouchMode, currency }: ProductCar
             </p>
           )}
           
-          <p className={`text-gray-500 ${isTouchMode ? 'text-sm' : 'text-xs'}`}>
+          <p className={`hidden text-gray-500 sm:block ${isTouchMode ? 'text-sm' : 'text-xs'}`}>
             SKU: {product.sku}
           </p>
           
-          <div className="flex items-center justify-between">
-            <span className={`font-bold text-amber-600 ${isTouchMode ? 'text-lg' : 'text-base'}`}>
+          <div className="flex flex-col gap-0.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+            <span className={`break-words font-bold text-amber-600 ${isTouchMode ? 'text-base sm:text-lg' : 'text-sm sm:text-base'}`}>
               {currency} {product.isWeightBased ? product.pricePerUnit?.toFixed(2) : product.price.toFixed(2)}
               {product.isWeightBased && <span className="text-xs text-gray-500">/{product.unit}</span>}
             </span>
             <span className={`text-gray-500 ${
               isLowStock ? 'text-orange-600 font-medium' : ''
-            } ${isTouchMode ? 'text-sm' : 'text-xs'}`}>
+            } ${isTouchMode ? 'text-xs sm:text-sm' : 'text-xs'}`}>
               {shouldTrackInventory 
                 ? `Stock: ${product.stock}${product.isWeightBased ? product.unit : ''}`
                 : 'Unlimited stock'
@@ -373,8 +374,8 @@ function ProductCard({ product, onAddToCart, isTouchMode, currency }: ProductCar
         {/* Add to Cart Button */}
         <span
           aria-hidden="true"
-          className={`btn w-full mt-4 flex items-center justify-center space-x-2 ${isOutOfStock ? 'bg-gray-300 text-gray-600' : 'btn-primary'} ${
-            isTouchMode ? 'btn-lg touch-friendly' : 'btn-md'
+          className={`btn mt-2 flex min-h-11 w-full items-center justify-center gap-1 px-1 py-2 text-xs sm:mt-4 sm:gap-2 ${isOutOfStock ? 'bg-gray-300 text-gray-600' : 'btn-primary'} ${
+            isTouchMode ? 'sm:px-6 sm:py-3 sm:text-base' : 'sm:px-4 sm:py-2.5 sm:text-sm'
           }`}
         >
           {product.isWeightBased ? <Scale className={`${isTouchMode ? 'h-5 w-5' : 'h-4 w-4'}`} /> : <Plus className={`${isTouchMode ? 'h-5 w-5' : 'h-4 w-4'}`} />}

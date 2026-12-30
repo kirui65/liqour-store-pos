@@ -35,7 +35,7 @@ export function ProfitLossManager() {
     setLoading(true);
     setError('');
     try {
-      setShifts(await cashierShiftsService.getClosedRecent(500));
+      setShifts(await cashierShiftsService.getAll(true));
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : 'Could not load closed shifts.');
     } finally {

@@ -1,4 +1,6 @@
-import { useState, useEffect } from 'react';
+import { cartStockQuantity } from '../../lib/cartStock';
+import { calculateSaleTotals } from '../../lib/saleTotals';
+import { useState, useEffect, useRef } from 'react';
 import { X, Banknote, Smartphone, Landmark, Check, Gift, ShieldCheck, ArrowLeft, Plus, Minus, Trash2 } from 'lucide-react';
 import { AcceptedPaymentMethod, Sale, AppliedDiscount, CartItem } from '../../types';
 import { useApp, checkDiscountEligibility, useInvoiceGeneration } from '../../context/SupabaseAppContext';
@@ -15,6 +17,7 @@ function checkoutFailureMessage(error: unknown) {
   const message = error && typeof error === 'object' && 'message' in error
     ? String((error as { message?: unknown }).message || '')
     : '';
+  if (message.includes('already saved with different details')) return message;
   if (message.includes('Insufficient stock')) return 'Stock changed while this order was open. Review the cart and try again.';
   if (message.includes('credit available')) return 'The customer no longer has enough credit available for this sale.';
   if (message.includes('open shift')) return 'Open a cashier shift before completing this sale.';
@@ -62,19 +65,19 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
   const [ageVerified, setAgeVerified] = useState(false);
   const [checkoutStep, setCheckoutStep] = useState<'review' | 'payment'>('review');
   const needsCashierConfirmation = requiresCashierPin && cashierConfirmedId !== user?.id;
+  const paymentInFlight = useRef(false);
+  const pendingInvoice = useRef<string | null>(null);
+  const checkoutWasOpen = useRef(false);
+  const checkoutUserId = useRef<string | undefined>(undefined);
 
   // Calculate totals
-  const subtotal = state.cart.reduce((sum, item) => {
-    const price = item.product.isWeightBased 
-      ? (item.product.pricePerUnit || 0) * (item.weight || 1)
-      : item.product.price;
-    return sum + (price * item.quantity);
-  }, 0);
-  const manualDiscount = state.cart.reduce((sum, item) => sum + (item.discount || 0), 0);
+  const { subtotal } = calculateSaleTotals(state.cart, state.settings.taxRate);
 
-  // Reset form when modal opens
+  // A PIN confirmation refreshes the auth profile. Reset only when checkout
+  // actually opens, so that refresh cannot erase the payment or confirmation.
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && (!checkoutWasOpen.current || checkoutUserId.current !== user?.id)) {
+      pendingInvoice.current = null;
       setAmountPaid('');
       setMpesaPhone(profile?.phone || user?.phone || '');
       setLipwaAttemptId(null);
@@ -91,7 +94,9 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
       setCheckoutStep('review');
       setPaymentMethod('cash');
     }
-  }, [isOpen, profile?.phone, user?.phone]);
+    checkoutWasOpen.current = isOpen;
+    checkoutUserId.current = user?.id;
+  }, [isOpen, profile?.phone, user?.phone, user?.id]);
 
   useEffect(() => {
     if (!isOpen || paymentMethod !== 'mpesa' || !lipwaAttemptId || lipwaStatus !== 'pending') return;
@@ -175,7 +180,7 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
           let discountAmount = 0;
           if (discount.type === 'percentage') {
             discountAmount = (subtotal * discount.value) / 100;
-            if (discount.maxDiscount) {
+            if (discount.maxDiscount != null) {
               discountAmount = Math.min(discountAmount, discount.maxDiscount);
             }
           } else if (discount.type === 'fixed') {
@@ -204,15 +209,13 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
   }, [isOpen, state.cart, state.selectedCustomer, paymentMethod, subtotal, state.discounts, state.products]);
 
   const totalAutoDiscount = appliedDiscounts.reduce((sum, discount) => sum + discount.discountAmount, 0);
-  const totalDiscount = manualDiscount + totalAutoDiscount;
-  const taxAmount = (subtotal - totalDiscount) * (state.settings.taxRate / 100);
-  const total = subtotal - totalDiscount + taxAmount;
+  const { discountAmount: totalDiscount, taxAmount, total } = calculateSaleTotals(state.cart, state.settings.taxRate, totalAutoDiscount);
   const change = parseFloat(amountPaid) - total;
   const requiresAgeVerification = [...state.cart, ...freeGifts].some(item => item.product.ageRestricted === true);
 
   // Check if payment can be processed
   const canProcessPayment = () => {
-    if (isProcessing) return false;
+    if (isProcessing || state.cart.length === 0 || totalDiscount > subtotal || !Number.isFinite(total) || total < 0) return false;
     if (requiresAgeVerification && !ageVerified) return false;
     
     if (paymentMethod === 'cash') return Boolean(amountPaid && parseFloat(amountPaid) >= total);
@@ -234,8 +237,10 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
       return;
     }
 
-    const requestedStock = item.product.isWeightBased ? (item.weight || 1) * quantity : quantity;
-    if (item.product.trackInventory !== false && requestedStock > item.product.stock) {
+    const latestProduct = state.products.find(product => product.id === item.product.id) || item.product;
+    const requestedStock = cartStockQuantity(state.cart, item.product.id, index)
+      + (item.product.isWeightBased ? (item.weight ?? 1) * quantity : quantity);
+    if (latestProduct.trackInventory !== false && requestedStock > latestProduct.stock + 1e-9) {
       swalConfig.warning(`Only ${item.product.stock} ${item.product.unit || 'units'} of ${item.product.name} are in stock.`);
       return;
     }
@@ -261,12 +266,13 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
   if (!isOpen && !showReceipt) return null;
 
   const handlePayment = async () => {
-    if (requiresAgeVerification && !ageVerified) return;
+    if (paymentInFlight.current || !canProcessPayment()) return;
     if (!user || !profile || profile.id !== user.id) return;
     if (needsCashierConfirmation) {
       setShowCashierPin(true);
       return;
     }
+    paymentInFlight.current = true;
     const cashierName = state.currentUser?.name || profile?.name || profile?.phone || user?.phone || 'Unknown';
     const activeTable = state.salesTabs.find(tab => tab.id === state.activeSalesTab);
     const playSuccessSound = preparePaymentSound();
@@ -335,7 +341,8 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
         paidLipwaAttemptId = lipwaAttemptId;
       }
 
-      const invoiceNumber = await generateInvoice();
+      const invoiceNumber = pendingInvoice.current ?? await generateInvoice();
+      pendingInvoice.current = invoiceNumber;
       
       const sale: Sale = {
         id: Date.now().toString(),
@@ -397,6 +404,8 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
       swalConfig.error(providerConfirmed
         ? `Lipwa confirmed the payment${providerReceipt ? ` (${providerReceipt})` : ''}, but the sale could not be saved. Do not send another prompt. Ask a manager to verify the payment and complete or refund the sale.`
         : checkoutFailureMessage(error));
+    } finally {
+      paymentInFlight.current = false;
     }
   };
 
@@ -449,10 +458,10 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
                       const unitPrice = item.product.isWeightBased
                         ? (item.product.pricePerUnit || 0) * (item.weight || 1)
                         : item.product.price;
-                      const nextStockUsage = item.product.isWeightBased
-                        ? (item.weight || 1) * (item.quantity + 1)
-                        : item.quantity + 1;
-                      const atStockLimit = item.product.trackInventory !== false && nextStockUsage > item.product.stock;
+                      const latestProduct = state.products.find(product => product.id === item.product.id) || item.product;
+                      const nextStockUsage = cartStockQuantity(state.cart, item.product.id)
+                        + (item.product.isWeightBased ? item.weight ?? 1 : 1);
+                      const atStockLimit = latestProduct.trackInventory !== false && nextStockUsage > latestProduct.stock + 1e-9;
 
                       return (
                         <div key={`${item.product.id}-${index}`} className="rounded-2xl border border-gray-200 bg-white p-4">
@@ -682,6 +691,10 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
                 <p className="mt-1 text-xs">The payment will be recorded under this cashier. Close checkout and switch cashier if needed.</p>
               </div>
 
+              {totalDiscount > subtotal && (
+                <p role="alert" className="rounded-xl bg-rose-50 p-3 text-sm text-rose-800">Discounts exceed the order subtotal. Ask a manager to adjust the discount rules before payment.</p>
+              )}
+
               {/* Payment Method */}
               <div>
                 <h3 className={`font-semibold text-gray-900 mb-4 ${isTouchMode ? 'text-lg' : 'text-base'}`}>
@@ -780,6 +793,9 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
             </div>
 
             {/* Action Buttons */}
+            {requiresCashierPin && !needsCashierConfirmation && (
+              <p role="status" className="px-6 pb-3 text-sm text-emerald-800">Cashier confirmed. Complete payment below to record the sale and update stock.</p>
+            )}
             <div className="modal-footer">
               <button
                 onClick={() => setCheckoutStep('review')}
