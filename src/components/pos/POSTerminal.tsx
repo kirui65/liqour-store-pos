@@ -1,6 +1,6 @@
 import { cartStockQuantity } from '../../lib/cartStock';
 import { calculateSaleTotals } from '../../lib/saleTotals';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ShoppingCart } from 'lucide-react';
 import { ProductGrid } from './ProductGrid';
 import { Cart } from './Cart';
@@ -30,10 +30,10 @@ export function POSTerminal({ onOpenShift = () => {} }: { onOpenShift?: () => vo
   const [pendingBillCashierId, setPendingBillCashierId] = useState<string | null>(null);
   const [orderReadyCashierId, setOrderReadyCashierId] = useState<string | null>(null);
   const [pendingProduct, setPendingProduct] = useState<{ product: Product; weight?: number } | null>(null);
+  const previousActiveTab = useRef(state.activeSalesTab);
   const activeTable = state.salesTabs.find(tab => tab.id === state.activeSalesTab);
   const cashierName = user && profile && profile.id === user.id ? profile.name : state.currentUser?.name || profile?.phone || user?.phone || 'Unknown';
   const cartItemCount = state.cart.reduce((sum, item) => sum + item.quantity, 0);
-  const cartTotal = state.cart.reduce((sum, item) => sum + item.subtotal, 0);
 
   const addProductToCart = useCallback((product: Product, weight: number | undefined, cashierId: string, cashier: string) => {
     const latestProduct = state.products.find(entry => entry.id === product.id) || product;
@@ -106,9 +106,10 @@ export function POSTerminal({ onOpenShift = () => {} }: { onOpenShift?: () => vo
 
   useEffect(() => {
     if (!pendingProduct || !user || !profile || profile.id !== user.id || orderReadyCashierId !== user.id) return;
+    if (state.loading || !state.activeSalesTab) return;
     addProductToCart(pendingProduct.product, pendingProduct.weight, user.id, profile.name);
     setPendingProduct(null);
-  }, [addProductToCart, orderReadyCashierId, pendingProduct, profile, user]);
+  }, [addProductToCart, orderReadyCashierId, pendingProduct, profile, state.activeSalesTab, state.loading, user]);
 
   useEffect(() => {
     if (!pendingBillCashierId || !user || !profile || user.id !== pendingBillCashierId || profile.id !== user.id) return;
@@ -118,6 +119,9 @@ export function POSTerminal({ onOpenShift = () => {} }: { onOpenShift?: () => vo
   }, [pendingBillCashierId, profile, user]);
 
   useEffect(() => {
+    const previousTab = previousActiveTab.current;
+    previousActiveTab.current = state.activeSalesTab;
+    if (!previousTab || !state.activeSalesTab || previousTab === state.activeSalesTab) return;
     setOrderReadyCashierId(null);
     setPendingProduct(null);
     setBillNumber('');
@@ -149,12 +153,16 @@ export function POSTerminal({ onOpenShift = () => {} }: { onOpenShift?: () => vo
     
     // Clear current tab after successful checkout
     if (state.activeSalesTab) {
+      const paidTabId = state.activeSalesTab;
       dispatch({
         type: 'UPDATE_SALES_TAB',
         payload: {
-          id: state.activeSalesTab,
+          id: paidTabId,
           updates: { cart: [], selectedCustomer: null }
         }
+      });
+      void salesTabsService.update(paidTabId, { cart: [], selectedCustomer: null }).catch(error => {
+        console.error('Unable to clear paid table bill:', error);
       });
     }
   };
@@ -213,7 +221,7 @@ export function POSTerminal({ onOpenShift = () => {} }: { onOpenShift?: () => vo
         >
           <ShoppingCart className="h-5 w-5" />
           <span>Cart · {cartItemCount}</span>
-          {cartItemCount > 0 && <span className="border-l border-white/25 pl-3 text-amber-200">{state.settings.currency} {cartTotal.toFixed(2)}</span>}
+          {cartItemCount > 0 && <span className="border-l border-white/25 pl-3 text-amber-200">{state.settings.currency} {billTotal.toFixed(2)}</span>}
         </button>
 
         {showMobileCart && (

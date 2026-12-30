@@ -1259,11 +1259,18 @@ export const usersService = {
   },
 
   async delete(id: string): Promise<void> {
-    const { data, error } = await supabase
-      .from('users')
-      .select('id, username, name, email, phone, role, permissions, active, avatar')
-      .eq('id', id)
-      .single();
+    const [{ data, error }, { data: membership }] = await Promise.all([
+      supabase
+        .from('users')
+        .select('id, username, name, email, phone, role, permissions, active, avatar')
+        .eq('id', id)
+        .single(),
+      supabase
+        .from('business_memberships')
+        .select('business_id')
+        .eq('user_id', id)
+        .maybeSingle(),
+    ]);
 
     if (error) throw error
     await this.update(id, {
@@ -1274,6 +1281,7 @@ export const usersService = {
       role: data.role as User['role'],
       permissions: data.permissions || [],
       active: false,
+      businessId: membership?.business_id || undefined,
       avatar: data.avatar || undefined,
     });
   }

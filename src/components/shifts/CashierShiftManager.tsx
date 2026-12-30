@@ -10,7 +10,7 @@ import { swalConfig } from '../../lib/sweetAlert';
 
 export function CashierShiftManager() {
   const { user, profile } = useAuth();
-  const { state } = useApp();
+  const { state, refreshData } = useApp();
   const isManager = profile?.role === 'admin' || profile?.role === 'manager';
   const [activeShift, setActiveShift] = useState<CashierShift | null>(null);
   const [recentShifts, setRecentShifts] = useState<CashierShift[]>([]);
@@ -29,7 +29,8 @@ export function CashierShiftManager() {
     try {
       const [active, recent] = await Promise.all([
         cashierShiftsService.getActive(user.id),
-        cashierShiftsService.getRecent(user.id, isManager)
+        cashierShiftsService.getRecent(user.id, isManager),
+        refreshData().catch(err => console.error('Unable to refresh sales for shift:', err)),
       ]);
       setActiveShift(active);
       setRecentShifts(recent);
@@ -40,7 +41,7 @@ export function CashierShiftManager() {
     } finally {
       setLoading(false);
     }
-  }, [user, isManager]);
+  }, [user, isManager, refreshData]);
 
   useEffect(() => {
     void refresh();

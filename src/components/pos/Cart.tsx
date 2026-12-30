@@ -237,11 +237,17 @@ export function Cart({ onCheckout, onSaveOrder, onPrintBill, onClose, className 
             <p className="text-gray-400 text-sm mt-1">Add products to get started</p>
           </div>
         ) : (
-          state.cart.map((item, index) => (
+          state.cart.map((item, index) => {
+            const latestProduct = state.products.find(product => product.id === item.product.id) || item.product;
+            const requestedNextStock = cartStockQuantity(state.cart, item.product.id, index)
+              + (item.product.isWeightBased ? (item.weight ?? 1) * (item.quantity + 1) : item.quantity + 1);
+            const atStockLimit = latestProduct.trackInventory !== false && requestedNextStock > latestProduct.stock + 1e-9;
+            return (
             <CartItemCard
               key={`${item.product.id}-${index}`}
               item={item}
               index={index}
+              atStockLimit={atStockLimit}
               onUpdateQuantity={updateQuantity}
               onRemove={removeFromCart}
               onApplyDiscount={applyDiscount}
@@ -250,7 +256,8 @@ export function Cart({ onCheckout, onSaveOrder, onPrintBill, onClose, className 
               isTouchMode={isTouchMode}
               currency={state.settings.currency}
             />
-          ))
+            );
+          })
         )}
       </div>
 
@@ -345,6 +352,7 @@ export function Cart({ onCheckout, onSaveOrder, onPrintBill, onClose, className 
 interface CartItemCardProps {
   item: CartItem;
   index: number;
+  atStockLimit: boolean;
   onUpdateQuantity: (index: number, quantity: number) => void;
   onRemove: (index: number) => void;
   onApplyDiscount: (index: number, discount: number, type: 'percentage' | 'fixed') => void;
@@ -354,12 +362,10 @@ interface CartItemCardProps {
   currency: string;
 }
 
-function CartItemCard({ item, index, onUpdateQuantity, onRemove, onApplyDiscount, onCorrectAttribution, canCorrectAttribution, isTouchMode, currency }: CartItemCardProps) {
+function CartItemCard({ item, index, atStockLimit, onUpdateQuantity, onRemove, onApplyDiscount, onCorrectAttribution, canCorrectAttribution, isTouchMode, currency }: CartItemCardProps) {
   const [showDiscountInput, setShowDiscountInput] = useState(false);
   const [discountValue, setDiscountValue] = useState('');
   const [discountType, setDiscountType] = useState<'percentage' | 'fixed'>('percentage');
-  const stockForNextUnit = item.product.isWeightBased ? (item.weight || 1) * (item.quantity + 1) : item.quantity + 1;
-  const atStockLimit = item.product.trackInventory !== false && stockForNextUnit > item.product.stock;
   const itemGross = (item.product.isWeightBased
     ? (item.product.pricePerUnit || 0) * (item.weight || 1)
     : item.product.price) * item.quantity;

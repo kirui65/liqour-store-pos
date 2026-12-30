@@ -267,7 +267,36 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const initialLoadComplete = useRef(false);
   const pendingLoad = useRef<{ generation: number; promise: Promise<void> } | null>(null);
   const businessSync = useRef<ReturnType<typeof startBusinessDataSync> | null>(null);
-  const loadData = useCallback((userId: string): Promise<void> => {
+  const openCartSnapshot = useRef<{
+    userId: string;
+    businessId: string;
+    activeTabName: string;
+    cart: CartItem[];
+    selectedCustomer: Customer | null;
+  } | null>(null);
+  const pendingCartHandoff = useRef<{
+    businessId: string;
+    activeTabName: string;
+    cart: CartItem[];
+    selectedCustomer: Customer | null;
+  } | null>(null);
+
+  useEffect(() => {
+    if (state.currentUser?.id && state.currentUser.businessId && !state.currentUser.isPlatformOwner && state.cart.length > 0) {
+      const activeTabName = state.salesTabs.find(tab => tab.id === state.activeSalesTab)?.name || '';
+      openCartSnapshot.current = {
+        userId: state.currentUser.id,
+        businessId: state.currentUser.businessId,
+        activeTabName,
+        cart: state.cart,
+        selectedCustomer: state.selectedCustomer,
+      };
+    } else {
+      openCartSnapshot.current = null;
+    }
+  }, [state.currentUser, state.salesTabs, state.activeSalesTab, state.cart, state.selectedCustomer]);
+
+  const loadData = useCallback((userId: string, businessId?: string): Promise<void> => {
     if (pendingLoad.current?.generation === loadGeneration.current) return pendingLoad.current.promise;
     const generation = ++loadGeneration.current;
     dispatch({ type: 'SET_LOADING', payload: true });
@@ -314,6 +343,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         dispatch({ type: 'ADD_SALES_TAB', payload: newTab });
       }
 
+      const handoff = pendingCartHandoff.current;
+      if (handoff) {
+        pendingCartHandoff.current = null;
+        if (businessId && handoff.businessId === businessId) {
+          const matchingTab = handoff.activeTabName
+            ? salesTabs.find(tab => tab.name.trim().toLowerCase() === handoff.activeTabName.trim().toLowerCase())
+            : undefined;
+          if (matchingTab) {
+            dispatch({ type: 'SET_ACTIVE_SALES_TAB', payload: matchingTab.id });
+          }
+          dispatch({ type: 'SET_CART', payload: handoff.cart });
+          dispatch({ type: 'SET_SELECTED_CUSTOMER', payload: handoff.selectedCustomer });
+        }
+      }
+
       initialLoadComplete.current = true;
       dispatch({ type: 'SET_ERROR', payload: null });
     } catch (error) {
@@ -331,7 +375,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const refreshData = useCallback(async () => {
     if (!userId || profile?.id !== userId || !profile.businessId || profile.isPlatformOwner) return;
-    if (!initialLoadComplete.current) await loadData(userId);
+    if (!initialLoadComplete.current) await loadData(userId, profile.businessId);
     else await businessSync.current?.refresh();
   }, [userId, profile?.id, profile?.businessId, profile?.isPlatformOwner, loadData]);
 
@@ -339,10 +383,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // an initial load or discard the signed-in cashier's open cart.
   useEffect(() => {
     if (observedUserId.current !== (userId ?? null)) {
+      const previousUserId = observedUserId.current;
       observedUserId.current = userId ?? null;
       loadGeneration.current += 1;
       loadedUserId.current = null;
       initialLoadComplete.current = false;
+      if (previousUserId && userId && openCartSnapshot.current?.userId === previousUserId) {
+        pendingCartHandoff.current = {
+          businessId: openCartSnapshot.current.businessId,
+          activeTabName: openCartSnapshot.current.activeTabName,
+          cart: openCartSnapshot.current.cart,
+          selectedCustomer: openCartSnapshot.current.selectedCustomer,
+        };
+      } else {
+        pendingCartHandoff.current = null;
+      }
       dispatch({ type: 'RESET_ACCOUNT', payload: null });
     }
     if (!userId || profile?.id !== userId) return;
@@ -353,7 +408,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     loadGeneration.current += 1;
     initialLoadComplete.current = false;
     dispatch({ type: 'RESET_ACCOUNT', payload: profile });
-    if (profile.businessId && !profile.isPlatformOwner) void loadData(userId);
+    if (profile.businessId && !profile.isPlatformOwner) void loadData(userId, profile.businessId);
   }, [userId, profile, loadData]);
 
   useEffect(() => {

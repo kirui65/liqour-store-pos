@@ -68,15 +68,16 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
   const paymentInFlight = useRef(false);
   const pendingInvoice = useRef<string | null>(null);
   const checkoutWasOpen = useRef(false);
-  const checkoutUserId = useRef<string | undefined>(undefined);
 
   // Calculate totals
-  const { subtotal } = calculateSaleTotals(state.cart, state.settings.taxRate);
+  const { subtotal, discountAmount: manualDiscount } = calculateSaleTotals(state.cart, state.settings.taxRate);
+  const netAfterManual = Math.max(0, subtotal - manualDiscount);
 
-  // A PIN confirmation refreshes the auth profile. Reset only when checkout
-  // actually opens, so that refresh cannot erase the payment or confirmation.
+  // A PIN confirmation refreshes the auth profile (or switches to the confirming
+  // cashier). Reset only when checkout actually opens, so that confirmation
+  // cannot erase the cart step, payment, or confirmation state.
   useEffect(() => {
-    if (isOpen && (!checkoutWasOpen.current || checkoutUserId.current !== user?.id)) {
+    if (isOpen && !checkoutWasOpen.current) {
       pendingInvoice.current = null;
       setAmountPaid('');
       setMpesaPhone(profile?.phone || user?.phone || '');
@@ -89,14 +90,15 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
       setCompletedSale(null);
       setShowCashierPin(false);
       setCashierConfirmedId(null);
+      setAppliedDiscounts([]);
+      setFreeGifts([]);
       setShowDiscountAlert(false);
       setAgeVerified(false);
       setCheckoutStep('review');
       setPaymentMethod('cash');
     }
     checkoutWasOpen.current = isOpen;
-    checkoutUserId.current = user?.id;
-  }, [isOpen, profile?.phone, user?.phone, user?.id]);
+  }, [isOpen, profile?.phone, user?.phone]);
 
   useEffect(() => {
     if (!isOpen || paymentMethod !== 'mpesa' || !lipwaAttemptId || lipwaStatus !== 'pending') return;
@@ -140,10 +142,17 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
 
   // Check for applicable automatic discounts
   useEffect(() => {
-    if (!isOpen || state.cart.length === 0) return;
+    if (!isOpen) return;
+    if (state.cart.length === 0) {
+      setAppliedDiscounts([]);
+      setFreeGifts([]);
+      setShowDiscountAlert(false);
+      return;
+    }
 
     const eligibleDiscounts: AppliedDiscount[] = [];
     const gifts: CartItem[] = [];
+    let remainingDiscountable = netAfterManual;
 
     state.discounts.forEach(discount => {
       if (checkDiscountEligibility(
@@ -151,7 +160,7 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
         state.cart, 
         state.selectedCustomer, 
         paymentMethod, 
-        subtotal,
+        netAfterManual,
         undefined
       )) {
         if (discount.type === 'free_gift' && discount.freeGiftProducts) {
@@ -179,15 +188,17 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
           // Calculate discount amount
           let discountAmount = 0;
           if (discount.type === 'percentage') {
-            discountAmount = (subtotal * discount.value) / 100;
+            discountAmount = (netAfterManual * discount.value) / 100;
             if (discount.maxDiscount != null) {
               discountAmount = Math.min(discountAmount, discount.maxDiscount);
             }
           } else if (discount.type === 'fixed') {
             discountAmount = discount.value;
           }
+          discountAmount = Math.min(discountAmount, remainingDiscountable);
 
           if (discountAmount > 0) {
+            remainingDiscountable = Math.max(0, remainingDiscountable - discountAmount);
             eligibleDiscounts.push({
               discountId: discount.id,
               discountName: discount.name,
@@ -201,12 +212,8 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
 
     setAppliedDiscounts(eligibleDiscounts);
     setFreeGifts(gifts);
-    
-    // Show alert if there are discounts or free gifts
-    if (eligibleDiscounts.length > 0) {
-      setShowDiscountAlert(true);
-    }
-  }, [isOpen, state.cart, state.selectedCustomer, paymentMethod, subtotal, state.discounts, state.products]);
+    setShowDiscountAlert(eligibleDiscounts.length > 0);
+  }, [isOpen, state.cart, state.selectedCustomer, paymentMethod, netAfterManual, state.discounts, state.products]);
 
   const totalAutoDiscount = appliedDiscounts.reduce((sum, discount) => sum + discount.discountAmount, 0);
   const { discountAmount: totalDiscount, taxAmount, total } = calculateSaleTotals(state.cart, state.settings.taxRate, totalAutoDiscount);
@@ -472,8 +479,8 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
                                 {state.settings.currency} {unitPrice.toFixed(2)} each
                                 {item.weight ? ` · ${item.weight} ${item.product.unit || 'unit'}` : ''}
                               </p>
-                              {item.product.trackInventory !== false && (
-                                <p className="mt-1 text-xs text-gray-500">In stock: {item.product.stock} {item.product.unit || 'units'}</p>
+                              {latestProduct.trackInventory !== false && (
+                                <p className="mt-1 text-xs text-gray-500">In stock: {latestProduct.stock} {latestProduct.unit || 'units'}</p>
                               )}
                             </div>
 

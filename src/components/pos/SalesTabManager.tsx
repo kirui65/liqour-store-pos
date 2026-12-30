@@ -1,5 +1,5 @@
 import { Plus, X } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useApp } from '../../context/SupabaseAppContext';
 import { SalesTab } from '../../types';
 import { salesTabsService } from '../../lib/services';
@@ -14,6 +14,7 @@ export function SalesTabManager() {
   const isPrivileged = profile?.role === 'admin' || profile?.role === 'manager';
   const [showNewTable, setShowNewTable] = useState(false);
   const [tableName, setTableName] = useState('');
+  const tabActionInFlight = useRef(false);
 
   const openNewTableDialog = () => {
     let tableNumber = 1;
@@ -23,7 +24,7 @@ export function SalesTabManager() {
   };
 
   const createNewTab = async () => {
-    if (!user) return;
+    if (!user || tabActionInFlight.current) return;
     const normalizedName = tableName.trim();
     if (!normalizedName) {
       swalConfig.warning(`Enter a ${saleLabel.toLowerCase()} name or number.`);
@@ -34,6 +35,7 @@ export function SalesTabManager() {
       return;
     }
     
+    tabActionInFlight.current = true;
     try {
       // Save current tab's state before creating a new one
       if (state.activeSalesTab) {
@@ -67,6 +69,8 @@ export function SalesTabManager() {
     } catch (error) {
       console.error('Error creating new tab:', error);
       swalConfig.error(`Could not open the ${saleLabel.toLowerCase()}. Please try again.`);
+    } finally {
+      tabActionInFlight.current = false;
     }
   };
 
@@ -88,6 +92,9 @@ export function SalesTabManager() {
   };
 
   const switchTab = async (tabId: string) => {
+    if (tabId === state.activeSalesTab || tabActionInFlight.current) return;
+    tabActionInFlight.current = true;
+    try {
     // Save current cart to active tab
     if (state.activeSalesTab) {
       const currentTab = state.salesTabs.find(tab => tab.id === state.activeSalesTab);
@@ -114,6 +121,9 @@ export function SalesTabManager() {
     }
     
     dispatch({ type: 'SET_ACTIVE_SALES_TAB', payload: tabId });
+    } finally {
+      tabActionInFlight.current = false;
+    }
   };
 
   const getItemCount = (tab: SalesTab) => {

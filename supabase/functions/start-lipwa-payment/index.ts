@@ -106,13 +106,16 @@ Deno.serve(async request => {
     }
 
     let existingQuery = admin.from('lipwa_payment_attempts')
-      .select('id, checkout_request_id, amount_kes')
+      .select('id, checkout_request_id, amount_kes, phone_number')
       .eq('business_id', businessId)
       .eq('payment_kind', kind)
       .eq('status', 'pending')
-      .eq('initiated_by', user.id)
       .limit(1)
-    if (kind === 'billing') existingQuery = existingQuery.eq('fee_type', feeType)
+    if (kind === 'billing') {
+      existingQuery = existingQuery.eq('fee_type', feeType)
+    } else {
+      existingQuery = existingQuery.eq('initiated_by', user.id)
+    }
     const { data: existingAttempts, error: existingError } = await existingQuery
     if (existingError) return respond(500, { error: 'Could not check for an existing Lipwa prompt.' })
     const existingAttempt = existingAttempts?.[0]
@@ -120,14 +123,22 @@ Deno.serve(async request => {
       if (existingAttempt.amount_kes !== amount) {
         return respond(409, { error: 'A different M-Pesa prompt is still pending. Finish or wait for that prompt before starting another.' })
       }
-      return respond(200, {
-        started: true,
-        already_pending: true,
-        attempt_id: existingAttempt.id,
-        checkout_request_id: existingAttempt.checkout_request_id,
-        amount_kes: amount,
-        message: 'A Lipwa prompt is already pending for this payment. Check its status before retrying.',
-      })
+      if (kind === 'pos' && existingAttempt.phone_number !== phone) {
+        await admin
+          .from('lipwa_payment_attempts')
+          .update({ status: 'failed', error_message: 'Replaced by a new phone number' })
+          .eq('id', existingAttempt.id)
+          .eq('status', 'pending')
+      } else {
+        return respond(200, {
+          started: true,
+          already_pending: true,
+          attempt_id: existingAttempt.id,
+          checkout_request_id: existingAttempt.checkout_request_id,
+          amount_kes: amount,
+          message: 'A Lipwa prompt is already pending for this payment. Check its status before retrying.',
+        })
+      }
     }
 
     const apiRef = crypto.randomUUID()

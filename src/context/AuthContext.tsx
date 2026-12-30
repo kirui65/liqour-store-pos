@@ -101,17 +101,35 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loginOtpEmail, setLoginOtpEmail] = useState('')
   const profileRequest = useRef(0)
   const pendingLogin = useRef<PendingLogin | null>(null)
+  const activeUserIdRef = useRef<string | null>(null)
+  const activeProfileRef = useRef<User | null>(null)
+
+  useEffect(() => {
+    activeUserIdRef.current = user?.id ?? null
+  }, [user?.id])
+
+  useEffect(() => {
+    activeProfileRef.current = profile
+  }, [profile])
 
   useEffect(() => {
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, nextSession) => {
       const requestId = ++profileRequest.current
+      const nextUserId = nextSession?.user?.id ?? null
+      const isSameActiveUser = Boolean(
+        nextUserId
+        && activeUserIdRef.current === nextUserId
+        && activeProfileRef.current?.id === nextUserId
+      )
       setSession(nextSession)
       setUser(nextSession?.user ?? null)
       if (nextSession?.user) {
-        setProfile(null)
-        setLoading(true)
+        if (!isSameActiveUser) {
+          setProfile(null)
+          setLoading(true)
+        }
         // Keep profile queries outside the auth callback to avoid blocking auth events.
         setTimeout(() => void loadProfile(nextSession.user.id, requestId), 0)
       } else {

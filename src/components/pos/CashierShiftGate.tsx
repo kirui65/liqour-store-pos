@@ -30,9 +30,12 @@ export function CashierShiftGate({ children, onOpenShift }: { children: ReactNod
         }
       } catch {
         if (!stopped) {
-          setHasShift(false);
-          setError('Could not verify your shift. Check your connection and retry.');
-          setCheckedUserId(userId);
+          setCheckedUserId(currentChecked => {
+            if (currentChecked === userId) return currentChecked;
+            setHasShift(false);
+            setError('Could not verify your shift. Check your connection and retry.');
+            return userId;
+          });
         }
       } finally {
         checking = false;
@@ -52,11 +55,12 @@ export function CashierShiftGate({ children, onOpenShift }: { children: ReactNod
     };
   }, [requiresShift, userId, profile?.id, retry]);
 
-  // Preserve the mounted checkout while a same-account PIN check refreshes the
-  // profile. AppContent already blocks interaction during identity transitions.
+  // Preserve the mounted POS/checkout while a PIN check refreshes the profile
+  // or verifies a newly switched cashier's shift, so open carts and pending items
+  // are never lost. Only block with the shift prompt once a closed shift is confirmed.
   if (!requiresShift || (checkedUserId === userId && hasShift)) return children;
   const checking = checkedUserId !== userId;
-  return (
+  const gateCard = (
     <div className="flex h-full items-center justify-center p-4">
       <section className="card w-full max-w-md space-y-4 p-6" aria-live="polite">
         <Clock3 className="h-8 w-8 text-amber-700" />
@@ -73,4 +77,17 @@ export function CashierShiftGate({ children, onOpenShift }: { children: ReactNod
       </section>
     </div>
   );
+
+  if (checking && checkedUserId !== null) {
+    return (
+      <div className="relative h-full">
+        {children}
+        <div className="absolute inset-0 z-[70] bg-white/80 backdrop-blur-sm">
+          {gateCard}
+        </div>
+      </div>
+    );
+  }
+
+  return gateCard;
 }

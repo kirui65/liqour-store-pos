@@ -153,7 +153,7 @@ Deno.serve(async request => {
   let profilePhone: string | null = target.phone
   let authAttributes: Parameters<typeof admin.auth.admin.updateUserById>[1]
   const password = typeof body.password === 'string' ? body.password : ''
-  const username = typeof body.username === 'string' && body.username.trim()
+  let username = typeof body.username === 'string' && body.username.trim()
     ? body.username.trim()
     : target.username
 
@@ -166,6 +166,17 @@ Deno.serve(async request => {
     }
     if (pin && (!/^\d{6}$/.test(pin) || pinIsTooSimple(pin))) {
       return respond(400, { error: 'Choose a six-digit PIN that is not repeated or sequential.' })
+    }
+    username = `cashier_${phone.replace(/\D/g, '')}`
+    if (username !== target.username) {
+      const { data: existingUsername, error: usernameCheckError } = await admin
+        .from('users')
+        .select('id')
+        .eq('username', username)
+        .neq('id', userId)
+        .maybeSingle()
+      if (usernameCheckError) return respond(500, { error: 'Could not check whether that cashier phone number is available.' })
+      if (existingUsername) return respond(409, { error: 'An account already uses this cashier phone number.' })
     }
     profilePhone = phone
     profileEmail = null

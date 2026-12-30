@@ -14,6 +14,8 @@ const fixture = vi.hoisted(() => ({
   user: { id: 'signed-in-user' } as { id: string } | null,
   profile: { id: 'signed-in-user', name: 'Signed-in staff', role: 'admin' } as Pick<User, 'id' | 'name' | 'role' | 'phone'> | null,
   cart: [] as CartItem[],
+  activeSalesTab: 'sale-tab',
+  loading: false,
   dispatch: vi.fn(), confirm: vi.fn(), warning: vi.fn(), updateTab: vi.fn(), getShift: vi.fn(), createSale: vi.fn(),
 }));
 
@@ -41,7 +43,7 @@ vi.mock('../../context/SupabaseAppContext', () => ({
   useApp: () => ({
     state: {
       cart: fixture.cart, settings: { businessType: 'retail', taxRate: 0, currency: 'KSh', interfaceMode: 'touch' },
-      salesTabs: [{ id: 'sale-tab', name: 'Sale 1' }], activeSalesTab: 'sale-tab',
+      salesTabs: [{ id: fixture.activeSalesTab || 'sale-tab', name: 'Sale 1' }], activeSalesTab: fixture.activeSalesTab, loading: fixture.loading,
       users: [], currentUser: fixture.profile, selectedCustomer: null, products: [], discounts: [],
     }, dispatch: fixture.dispatch,
   }),
@@ -100,6 +102,8 @@ describe('cashier-only automatic confirmations', () => {
     fixture.user = { id: 'signed-in-user' };
     fixture.profile = { id: 'signed-in-user', name: 'Signed-in staff', role: 'admin' };
     fixture.cart = [{ product, quantity: 1, discount: 0, discountType: 'fixed', subtotal: 50 }];
+    fixture.activeSalesTab = 'sale-tab';
+    fixture.loading = false;
     fixture.confirm.mockResolvedValue({ isConfirmed: true });
     fixture.getShift.mockResolvedValue({ id: 'staff-shift' });
     fixture.createSale.mockImplementation(async sale => sale);
@@ -237,5 +241,69 @@ describe('cashier-only automatic confirmations', () => {
     expect(fixture.createSale).not.toHaveBeenCalled();
     expect(fixture.dispatch).not.toHaveBeenCalledWith({ type: 'CLEAR_CART' });
     expect(fixture.warning).toHaveBeenCalledWith('This sale cannot be completed without an open cashier shift.');
+  });
+
+  it('keeps the payment step and PIN confirmation when another cashier confirms checkout', async () => {
+    const firstCashier = { id: 'cashier-1', name: 'Cashier 1', role: 'cashier' as const, phone: '+254712345678' };
+    const secondCashier = { id: 'cashier-2', name: 'Cashier 2', role: 'cashier' as const, phone: '+254712345679' };
+    fixture.user = { id: firstCashier.id };
+    fixture.profile = firstCashier;
+    renderCheckout();
+    vi.mocked(useEffect).mock.calls[0][0]();
+    button(renderCheckout(), 'Confirm order & continue to payment').props.onClick();
+    button(renderCheckout(), 'Bank').props.onClick();
+    await button(renderCheckout(), 'Confirm cashier PIN').props.onClick();
+    terminalPart<ComponentProps<typeof CashierPinModal>>(renderCheckout(), CashierPinModal).props.onSuccess(secondCashier.id);
+
+    fixture.user = { id: secondCashier.id };
+    fixture.profile = secondCashier;
+    vi.mocked(useEffect).mockClear();
+    renderCheckout();
+    vi.mocked(useEffect).mock.calls[0][0]();
+
+    const completed = button(renderCheckout(), 'Complete payment');
+    expect(completed.props.disabled).toBe(false);
+    await completed.props.onClick();
+    expect(fixture.createSale).toHaveBeenCalledWith(expect.objectContaining({
+      paymentMethod: 'bank', cashierId: secondCashier.id, cashier: secondCashier.name, shiftId: 'staff-shift', total: 50,
+    }));
+  });
+
+  it('adds a pending product after a cashier PIN switch reloads the active sales tab', () => {
+    const firstCashier = { id: 'cashier-1', name: 'Cashier 1', role: 'cashier' as const, phone: '+254712345678' };
+    const secondCashier = { id: 'cashier-2', name: 'Cashier 2', role: 'cashier' as const, phone: '+254712345679' };
+    fixture.user = { id: firstCashier.id };
+    fixture.profile = firstCashier;
+    fixture.cart = [];
+
+    terminalPart<ComponentProps<typeof ProductGrid>>(renderTerminal(), ProductGrid).props.onAddToCart(product);
+    terminalPart<ComponentProps<typeof CashierPinModal>>(renderTerminal(), CashierPinModal).props.onSuccess(secondCashier.id);
+
+    // Simulate account reset clearing activeSalesTab while loading the second cashier's data
+    fixture.user = { id: secondCashier.id };
+    fixture.profile = null;
+    fixture.activeSalesTab = '';
+    fixture.loading = true;
+    vi.mocked(useEffect).mockClear();
+    renderTerminal();
+    vi.mocked(useEffect).mock.calls.forEach(([effect]) => effect());
+    expect(fixture.dispatch).not.toHaveBeenCalled();
+
+    // Once the second cashier's profile and active sales tab finish loading, add the pending product
+    fixture.profile = secondCashier;
+    fixture.activeSalesTab = 'cashier-2-tab';
+    fixture.loading = false;
+    vi.mocked(useEffect).mockClear();
+    renderTerminal();
+    vi.mocked(useEffect).mock.calls.forEach(([effect]) => effect());
+
+    expect(fixture.dispatch).toHaveBeenCalledWith({
+      type: 'ADD_TO_CART',
+      payload: expect.objectContaining({
+        product,
+        cashierId: secondCashier.id,
+        cashierName: secondCashier.name,
+      }),
+    });
   });
 });
