@@ -612,6 +612,7 @@ export function BusinessOnboardingManager() {
               </label>
               <label className="block text-sm font-medium text-slate-700">Manager username
                 <input required value={form.username} onChange={event => setForm(current => ({ ...current, username: event.target.value }))} className="input mt-1.5 w-full" autoComplete="username" />
+                <span className="mt-1 block text-xs font-normal text-slate-500">Use a unique username across all businesses, such as your shop name followed by _manager.</span>
               </label>
               <label className="block text-sm font-medium text-slate-700">Manager email
                 <input required type="email" value={form.email} onChange={event => setForm(current => ({ ...current, email: event.target.value }))} className="input mt-1.5 w-full" autoComplete="email" />
@@ -808,6 +809,7 @@ export function BusinessOnboardingManager() {
                   <>
                     <label className="block text-sm font-medium text-slate-700">Username
                       <input required value={staffForm.username} onChange={event => setStaffForm(current => ({ ...current, username: event.target.value }))} className="input mt-1.5 w-full" autoComplete="username" />
+                      <span className="mt-1 block text-xs font-normal text-slate-500">Usernames must be unique across all businesses.</span>
                     </label>
                     <label className="block text-sm font-medium text-slate-700">Email
                       <input required type="email" value={staffForm.email} onChange={event => setStaffForm(current => ({ ...current, email: event.target.value }))} className="input mt-1.5 w-full" autoComplete="email" />

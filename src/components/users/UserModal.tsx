@@ -98,6 +98,8 @@ export function UserModal({ isOpen, onClose, onSaved, user, callerRole = 'admin'
           return;
         }
         const updatedUser = await usersService.update(user.id, {
+          businessId: user.businessId,
+          businessName: user.businessName,
           username: formData.username,
           name: formData.name,
           email: formData.email,
@@ -246,6 +248,7 @@ export function UserModal({ isOpen, onClose, onSaved, user, callerRole = 'admin'
                 <div>
                   <label className="mb-2 block text-sm font-medium text-gray-700">Username *</label>
                   <input type="text" name="username" value={formData.username} onChange={handleChange} required className="input" placeholder="Enter username" disabled={Boolean(user) && callerRole !== 'platform_owner'} />
+                  <p className="mt-1 text-xs text-gray-500">Usernames must be unique across all businesses.</p>
                 </div>
                 <div>
                   <label className="mb-2 block text-sm font-medium text-gray-700">Email *</label>
