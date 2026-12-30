@@ -48,6 +48,13 @@ describe('cashier code UI', () => {
     expect(markup).not.toContain('Sign up');
   });
 
+  it('links the WhatsApp logo and onboarding button to the configured business number', () => {
+    const markup = renderToStaticMarkup(createElement(LoginPage));
+    expect(markup).toMatch(/<a href="https:\/\/wa\.me\/254725510204\?text=[^"]+" target="_blank" rel="noopener noreferrer" aria-label="Request business onboarding on WhatsApp"/);
+    expect(markup).toContain('viewBox="0 0 24 24" fill="currentColor"');
+    expect(markup).not.toContain('lucide-message-circle');
+  });
+
   it('lets the administrator create a cashier with a phone and PIN instead of email and password', () => {
     const markup = renderToStaticMarkup(createElement(UserModal, { isOpen: true, onClose: vi.fn() }));
 

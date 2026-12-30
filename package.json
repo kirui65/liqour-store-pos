@@ -1,9 +1,9 @@
 {
-  "name": "liquor-store-pos",
+  "name": "jay-pos-ltd",
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "A liquor store point of sale with bottle inventory and age verification",
+  "description": "A general point of sale for retail shops, butcheries, liquor stores, bars, cosmetics, and veterinary shops",
   "keywords": [
     "react",
     "supabase",

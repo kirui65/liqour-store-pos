@@ -1,5 +1,5 @@
 -- ================================================================
--- LIQUOR STORE POS - COMPLETE DATABASE INITIALIZATION
+-- JAY POS LTD - COMPLETE DATABASE INITIALIZATION
 -- Generated on: August 4, 2025
 -- Description: Complete Supabase database setup for POS system
 -- ================================================================
@@ -30,13 +30,13 @@ CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 -- App Settings Table (single row configuration)
 CREATE TABLE IF NOT EXISTS app_settings (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    store_name TEXT DEFAULT 'Liquor Store',
+    store_name TEXT DEFAULT 'Jay POS Ltd',
     store_address TEXT,
     store_phone TEXT,
     store_email TEXT,
     store_logo TEXT,
     tax_rate DECIMAL(7,4) DEFAULT 0.0000,
-    currency TEXT DEFAULT 'KES',
+    currency TEXT DEFAULT 'KSh',
     interface_mode TEXT DEFAULT 'touch' CHECK (interface_mode IN ('touch', 'traditional')),
     auto_backup BOOLEAN DEFAULT true,
     receipt_printer BOOLEAN DEFAULT false,
@@ -94,13 +94,13 @@ CREATE TABLE IF NOT EXISTS products (
     barcode TEXT,
     price DECIMAL(10,2) NOT NULL,
     cost DECIMAL(10,2),
-    stock INTEGER DEFAULT 0,
-    min_stock INTEGER DEFAULT 0,
+    stock NUMERIC(14,3) DEFAULT 0,
+    min_stock NUMERIC(14,3) DEFAULT 0,
     category TEXT NOT NULL,
     brand TEXT,
     volume_ml INTEGER CHECK (volume_ml IS NULL OR volume_ml > 0),
     abv DECIMAL(5,2) CHECK (abv IS NULL OR (abv >= 0 AND abv <= 100)),
-    age_restricted BOOLEAN DEFAULT true,
+    age_restricted BOOLEAN DEFAULT false,
     description TEXT,
     image TEXT,
     taxable BOOLEAN DEFAULT true,
@@ -388,7 +388,7 @@ CREATE TABLE IF NOT EXISTS inventory_movements (
     product_id UUID NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
     purchase_order_id UUID REFERENCES purchase_orders(id) ON DELETE SET NULL,
     movement_type TEXT NOT NULL CHECK (movement_type IN ('purchase_receipt', 'adjustment')),
-    quantity_delta INTEGER NOT NULL,
+    quantity_delta NUMERIC(14,3) NOT NULL,
     unit_cost DECIMAL(10,2),
     notes TEXT,
     created_by UUID REFERENCES users(id) ON DELETE SET NULL,
@@ -840,8 +840,8 @@ INSERT INTO app_settings (
     invoice_prefix, 
     invoice_counter
 ) VALUES (
-    'Liquor Store',
-    'KES',
+    'Jay POS Ltd',
+    'KSh',
     0.0000,
     'touch',
     'light',
@@ -851,53 +851,14 @@ INSERT INTO app_settings (
 
 -- Insert default categories
 INSERT INTO categories (name, description) VALUES
-    ('Beer', 'Beer, lager, stout, and ale'),
-    ('Wine', 'Red, white, rosé, and sparkling wine'),
-    ('Spirits', 'Whisky, gin, vodka, rum, and other spirits'),
-    ('Ready to Drink', 'Cider, premixes, and ready-to-drink beverages'),
-    ('Mixers', 'Soft drinks, tonic, soda, and cocktail mixers'),
-    ('Snacks', 'Snacks and bar accompaniments'),
-    ('Accessories', 'Glassware, openers, and related accessories')
+    ('Groceries', 'Everyday groceries and food essentials'),
+    ('Beverages', 'Water, juice, soft drinks, and other beverages'),
+    ('Household', 'Household goods and cleaning supplies'),
+    ('Personal Care', 'Personal care and hygiene products'),
+    ('Snacks', 'Packaged snacks and confectionery'),
+    ('Stationery', 'School and office supplies'),
+    ('Other', 'Other retail products')
 ON CONFLICT (name) DO NOTHING;
-
--- Insert sample discount templates
-INSERT INTO discounts (
-    name, 
-    description, 
-    type, 
-    value, 
-    valid_from, 
-    valid_to, 
-    active
-) VALUES
-    (
-        'Senior Citizen Discount', 
-        '10% discount for senior citizens', 
-        'percentage', 
-        10.00, 
-        '2024-01-01 00:00:00+00'::timestamptz, 
-        '2025-12-31 23:59:59+00'::timestamptz, 
-        true
-    ),
-    (
-        'Student Discount', 
-        '5% discount for students', 
-        'percentage', 
-        5.00, 
-        '2024-01-01 00:00:00+00'::timestamptz, 
-        '2025-12-31 23:59:59+00'::timestamptz, 
-        true
-    ),
-    (
-        'Bulk Purchase Discount', 
-        '$10 off on purchases over $100', 
-        'fixed', 
-        10.00, 
-        '2024-01-01 00:00:00+00'::timestamptz, 
-        '2025-12-31 23:59:59+00'::timestamptz, 
-        true
-    )
-ON CONFLICT DO NOTHING;
 
 -- ================================================================
 -- 8. FINAL SETUP COMMANDS
@@ -927,13 +888,13 @@ CREATE INDEX IF NOT EXISTS idx_customers_name_text ON customers(name text_patter
 -- Summary of created objects
 DO $$
 BEGIN
-    RAISE NOTICE '=== NEXTERA POS DATABASE SETUP COMPLETE ===';
+    RAISE NOTICE '=== JAY POS LTD DATABASE SETUP COMPLETE ===';
     RAISE NOTICE 'Tables created: app_settings, categories, customers, suppliers, products, product_batches, discounts, users, sales, sales_tabs';
     RAISE NOTICE 'Indexes created: % performance optimization indexes', (
         SELECT COUNT(*) FROM pg_indexes WHERE schemaname = 'public'
     );
     RAISE NOTICE 'RLS policies: Enabled on all tables with role-based access';
     RAISE NOTICE 'Functions: update_updated_at_column, generate_invoice_number, update_customer_stats, auto_generate_invoice_number';
-    RAISE NOTICE 'Default data: App settings, categories, and sample discounts inserted';
+    RAISE NOTICE 'Default data: Kenyan shilling settings and general retail categories inserted';
     RAISE NOTICE '=== Ready for POS application deployment ===';
 END $$;

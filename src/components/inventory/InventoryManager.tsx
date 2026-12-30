@@ -4,6 +4,7 @@ import { Product } from '../../types';
 import { useApp } from '../../context/SupabaseAppContext';
 import { ProductModal } from './ProductModal';
 import { swalConfig } from '../../lib/sweetAlert';
+import { getBusinessProfile } from '../../lib/businessTypes';
 
 export function InventoryManager() {
   const { state, dispatch } = useApp();
@@ -88,7 +89,7 @@ export function InventoryManager() {
       <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center space-y-4 lg:space-y-0">
         <div>
           <h1 className="text-2xl lg:text-3xl font-bold text-gray-900">Inventory Management</h1>
-          <p className="text-gray-600 mt-1">Manage your products and stock levels</p>
+          <p className="text-gray-600 mt-1">{getBusinessProfile(state.settings.businessType).inventoryDescription}</p>
         </div>
         
         <button
@@ -205,8 +206,9 @@ export function InventoryManager() {
                 <th className="table-header-cell">Product</th>
                 <th className="table-header-cell">SKU</th>
                 <th className="table-header-cell">Category</th>
-                <th className="table-header-cell">Price</th>
-                <th className="table-header-cell">Cost</th>
+                <th className="table-header-cell">Selling price</th>
+                <th className="table-header-cell">Buying price</th>
+                <th className="table-header-cell">Gross profit / unit</th>
                 <th className="table-header-cell">Stock</th>
                 <th className="table-header-cell">Status</th>
                 <th className="table-header-cell text-right">Actions</th>
@@ -215,7 +217,7 @@ export function InventoryManager() {
             <tbody className="bg-white divide-y divide-gray-200">
               {filteredProducts.length === 0 && (
                 <tr>
-                  <td colSpan={8} className="px-6 py-14 text-center">
+                  <td colSpan={9} className="px-6 py-14 text-center">
                     <Package className="mx-auto h-10 w-10 text-gray-300" />
                     <p className="mt-3 font-semibold text-gray-700">No products found</p>
                     <p className="mt-1 text-sm text-gray-500">Try a different search or category.</p>
@@ -244,17 +246,22 @@ export function InventoryManager() {
                       <span className="badge badge-info">{product.category}</span>
                     </td>
                     <td className="table-cell font-semibold">
-                      {state.settings.currency} {product.price.toFixed(2)}
+                      {state.settings.currency} {(product.isWeightBased ? product.pricePerUnit || 0 : product.price).toFixed(2)}{product.isWeightBased && ` / ${product.unit || 'kg'}`}
                     </td>
                     <td className="table-cell text-gray-600">
-                      {state.settings.currency} {product.cost.toFixed(2)}
+                      {state.settings.currency} {product.cost.toFixed(2)}{product.isWeightBased && ` / ${product.unit || 'kg'}`}
+                    </td>
+                    <td className="table-cell">
+                      <span className={(product.isWeightBased ? product.pricePerUnit || 0 : product.price) < product.cost ? 'text-rose-700' : 'text-emerald-700'}>
+                        {state.settings.currency} {((product.isWeightBased ? product.pricePerUnit || 0 : product.price) - product.cost).toFixed(2)}{product.isWeightBased && ` / ${product.unit || 'kg'}`}
+                      </span>
                     </td>
                     <td className="table-cell">
                       <div className="flex items-center space-x-2">
                         <span className={`font-medium ${
                           isOutOfStock ? 'text-red-600' : isLowStock ? 'text-orange-600' : 'text-gray-900'
                         }`}>
-                          {product.stock}
+                          {product.stock}{product.isWeightBased && ` ${product.unit || 'kg'}`}
                         </span>
                         {isLowStock && (
                           <AlertTriangle className="h-4 w-4 text-orange-500" />

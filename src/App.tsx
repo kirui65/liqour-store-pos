@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { Lock, Wine } from 'lucide-react';
+import { Lock, Store } from 'lucide-react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { AppProvider, useApp } from './context/SupabaseAppContext';
 import { LoginPage } from './components/auth/LoginPage';
@@ -243,7 +243,7 @@ function PasswordSetupScreen({ onComplete }: { onComplete: () => void }) {
         <input id="password-setup-confirm" type="password" autoComplete="new-password" minLength={8} required value={confirmPassword} onChange={event => setConfirmPassword(event.target.value)} className="input h-11 w-full" />
         {error && <p role="alert" className="mt-4 rounded-xl bg-rose-50 px-3 py-2.5 text-sm text-rose-800">{error}</p>}
         <button type="submit" disabled={saving} className="btn btn-primary mt-5 h-11 w-full font-semibold disabled:opacity-60">{saving ? 'Saving password…' : 'Save password'}</button>
-        <div className="mt-5 flex items-center justify-center gap-2 text-xs text-gray-400"><Wine className="h-4 w-4" /> Liquor Store POS</div>
+        <div className="mt-5 flex items-center justify-center gap-2 text-xs text-gray-400"><Store className="h-4 w-4" /> Jay POS Ltd</div>
       </form>
     </div>
   );
@@ -360,7 +360,7 @@ function SessionLockScreen({ onUnlock }: { onUnlock: () => void }) {
         <button type="button" onClick={() => void handleSwitchAccount()} disabled={busy} className="mt-3 w-full rounded-xl px-4 py-2 text-sm font-semibold text-gray-600 hover:bg-gray-100 disabled:opacity-60">
           Sign out and switch account
         </button>
-        <div className="mt-5 flex items-center justify-center gap-2 text-xs text-gray-400"><Wine className="h-4 w-4" /> Liquor Store POS</div>
+        <div className="mt-5 flex items-center justify-center gap-2 text-xs text-gray-400"><Store className="h-4 w-4" /> Jay POS Ltd</div>
       </form>
     </div>
   );

@@ -11,9 +11,11 @@ import { cashierShiftsService, salesTabsService } from '../../lib/services';
 import { swalConfig } from '../../lib/sweetAlert';
 import { BillPrint } from './BillPrint';
 import { CashierPinModal } from '../auth/CashierPinModal';
+import { getSaleLabel } from '../../lib/businessTypes';
 
 export function POSTerminal() {
   const { state, dispatch } = useApp();
+  const saleLabel = getSaleLabel(state.settings.businessType);
   const { user, profile } = useAuth();
   const [showCheckout, setShowCheckout] = useState(false);
   const [showMobileCart, setShowMobileCart] = useState(false);
@@ -156,22 +158,22 @@ export function POSTerminal() {
 
     const confirmation = await swalConfig.confirm(
       'Confirm cashier',
-      `This table order will stay open for ${activeTable?.name || 'this sale'}. New items are attributed to ${cashierName}. If another cashier is using this device, cancel and switch cashier from the header first.`,
-      'Save table order'
+      `This ${saleLabel.toLowerCase()} order will stay open for ${activeTable?.name || 'this sale'}. New items are attributed to ${cashierName}. If another cashier is using this device, cancel and switch cashier from the header first.`,
+      `Save ${saleLabel.toLowerCase()} order`
     );
     if (!confirmation.isConfirmed) return;
 
     try {
-      if (!state.activeSalesTab) throw new Error('Choose a table before saving this order.');
+      if (!state.activeSalesTab) throw new Error(`Choose a ${saleLabel.toLowerCase()} before saving this order.`);
       await salesTabsService.update(state.activeSalesTab, {
         cart: state.cart,
         selectedCustomer: state.selectedCustomer,
       });
       setOrderReadyCashierId(null);
-      swalConfig.success(`Order saved for ${activeTable?.name || 'this table'} and is still pending payment.`);
+      swalConfig.success(`Order saved for ${activeTable?.name || saleLabel.toLowerCase()} and is still pending payment.`);
     } catch (error) {
       console.error('Error saving table order:', error);
-      swalConfig.error('Failed to save this table order. Please try again.');
+      swalConfig.error(`Failed to save this ${saleLabel.toLowerCase()} order. Please try again.`);
     }
   };
 
@@ -243,7 +245,7 @@ export function POSTerminal() {
         {showOrderCashierPin && (
           <CashierPinModal
             title="Confirm cashier before ordering"
-            description={`Authenticate before adding items to ${activeTable?.name || 'this table'}.`}
+            description={`Authenticate before adding items to ${activeTable?.name || saleLabel.toLowerCase()}.`}
             buttonLabel="Start order"
             onClose={() => { setShowOrderCashierPin(false); setPendingProduct(null); }}
             onSuccess={cashierId => {
@@ -256,7 +258,7 @@ export function POSTerminal() {
         {showBillCashierPin && (
           <CashierPinModal
             title="Confirm cashier before printing"
-            description={`Authenticate the cashier giving the bill for ${activeTable?.name || 'this table'}.`}
+            description={`Authenticate the cashier giving the bill for ${activeTable?.name || saleLabel.toLowerCase()}.`}
             buttonLabel="Print customer bill"
             onClose={() => setShowBillCashierPin(false)}
             onSuccess={cashierId => {

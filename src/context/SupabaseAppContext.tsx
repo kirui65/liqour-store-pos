@@ -4,6 +4,7 @@ import {
 } from '../types';
 import { useAuth } from './AuthContext';
 import { supabase } from '../lib/supabase';
+import { CURRENCY, getSaleLabel } from '../lib/businessTypes';
 import {
   productsService,
   customersService,
@@ -74,12 +75,13 @@ const initialState: AppState = {
   currentUser: null,
   selectedCustomer: null,
   settings: {
-    storeName: 'Liquor Store',
+    businessType: 'retail',
+    storeName: 'Jay POS Ltd',
     storeAddress: '',
     storePhone: '',
     storeEmail: '',
     taxRate: 0,
-    currency: 'KES',
+    currency: CURRENCY,
     interfaceMode: 'touch',
     autoBackup: true,
     receiptPrinter: true,
@@ -169,7 +171,7 @@ function appReducer(state: AppState, action: AppAction): AppState {
     case 'SET_USERS':
       return { ...state, users: action.payload };
     case 'SET_SETTINGS':
-      return { ...state, settings: { ...state.settings, ...action.payload } };
+      return { ...state, settings: { ...state.settings, ...action.payload, currency: CURRENCY } };
     case 'INCREMENT_INVOICE_COUNTER':
       return { 
         ...state, 
@@ -301,7 +303,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       // Create initial sales tab if none exist
       if (salesTabs.length === 0) {
         const initialTab: Omit<SalesTab, 'id' | 'createdAt'> = {
-          name: 'Table 1',
+          name: `${getSaleLabel(settings.businessType)} 1`,
           cart: [],
           selectedCustomer: null,
         };

@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { Save, Store, DollarSign, Printer, Users, FileText, Lock, Monitor } from 'lucide-react';
+import { Save, Store, Banknote, Printer, Users, FileText, Lock, Monitor } from 'lucide-react';
 import { useApp, useInvoiceStats } from '../../context/SupabaseAppContext';
 import { useAuth } from '../../context/AuthContext';
 import { LogoUpload } from './LogoUpload';
 import { swalConfig } from '../../lib/sweetAlert';
+import { CURRENCY, getBusinessProfile } from '../../lib/businessTypes';
 
 export function Settings() {
   const { state, dispatch } = useApp();
@@ -17,7 +18,7 @@ export function Settings() {
     storeEmail: state.settings.storeEmail || '',
     storeLogo: state.settings.storeLogo,
     taxRate: state.settings.taxRate.toString(),
-    currency: state.settings.currency,
+    currency: CURRENCY,
     receiptPrinter: state.settings.receiptPrinter,
     autoBackup: state.settings.autoBackup,
     theme: state.settings.theme || 'light',
@@ -70,10 +71,10 @@ export function Settings() {
         invoiceCounter,
       };
       
-      await settingsService.update(updatedSettings);
+      const savedSettings = await settingsService.update(updatedSettings);
       dispatch({
         type: 'SET_SETTINGS',
-        payload: updatedSettings
+        payload: savedSettings
       });
       swalConfig.success('Settings saved successfully!');
     } catch (error) {
@@ -87,7 +88,7 @@ export function Settings() {
       <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
         <div className="px-8 py-6 border-b border-gray-100 bg-gradient-to-r from-amber-50 to-orange-50">
           <h1 className="text-2xl font-bold text-gray-900 lg:text-3xl">System Settings</h1>
-          <p className="text-gray-600 mt-2">Configure your POS system preferences and store information</p>
+          <p className="text-gray-600 mt-2">{getBusinessProfile(state.settings.businessType).label} · Configure your POS preferences and business information</p>
           {!canEditSettings && (
             <div className="mt-4 p-4 bg-yellow-50 border border-yellow-200 rounded-xl flex items-center space-x-3">
               <Lock className="h-5 w-5 text-yellow-600" />
@@ -169,12 +170,7 @@ export function Settings() {
                       disabled={!canEditSettings}
                       className={`select ${!canEditSettings ? 'bg-gray-100 cursor-not-allowed' : ''}`}
                     >
-                      <option value="USD">USD - US Dollar</option>
-                      <option value="EUR">EUR - Euro</option>
-                      <option value="GBP">GBP - British Pound</option>
-                      <option value="CAD">CAD - Canadian Dollar</option>
-                      <option value="KES">KES - Kenyan Shilling</option>
-                      <option value="LKR">LKR - Sri Lankan Rupee</option>
+                      <option value={CURRENCY}>KSh - Kenyan Shilling</option>
                     </select>
                   </div>
                 </div>
@@ -209,7 +205,7 @@ export function Settings() {
           <div className="space-y-6">
             <div className="flex items-center space-x-3 mb-6">
               <div className="bg-green-100 p-2 rounded-xl">
-                <DollarSign className="h-6 w-6 text-green-600" />
+                <Banknote className="h-6 w-6 text-green-600" />
               </div>
               <h2 className="text-xl font-bold text-gray-900">Financial Settings</h2>
             </div>

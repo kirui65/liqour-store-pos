@@ -2,17 +2,10 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { X, Scale, Check, ChevronDown, Plus } from 'lucide-react';
 import { Product, ProductBatch } from '../../types';
 import { useApp } from '../../context/SupabaseAppContext';
+import { useAuth } from '../../context/AuthContext';
+import { calculateGrossProfit } from '../../lib/posMetrics';
 import Swal from 'sweetalert2';
-
-const PRODUCT_CATEGORIES = [
-  'Beer',
-  'Wine',
-  'Spirits',
-  'Ready to Drink',
-  'Mixers',
-  'Snacks',
-  'Accessories',
-];
+import { getBusinessProfile } from '../../lib/businessTypes';
 
 interface ProductModalProps {
   isOpen: boolean;
@@ -21,7 +14,13 @@ interface ProductModalProps {
 }
 
 export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
-  const { dispatch } = useApp();
+  const { state, dispatch } = useApp();
+  const { profile } = useAuth();
+  const canManageProducts = !profile?.isPlatformOwner && (profile?.role === 'admin' || profile?.role === 'manager');
+  const businessProfile = getBusinessProfile(state.settings.businessType);
+  const productCategories = useMemo(() => [...new Set([
+    ...businessProfile.categories, ...state.products.map(entry => entry.category),
+  ])], [businessProfile, state.products]);
   
   const [formData, setFormData] = useState({
     name: '',
@@ -30,7 +29,7 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
     brand: '',
     volumeMl: '',
     abv: '',
-    ageRestricted: true,
+    ageRestricted: businessProfile.alcohol,
     price: '',
     cost: '',
     stock: '',
@@ -39,7 +38,7 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
     description: '',
     taxable: true,
     active: true,
-    isWeightBased: false,
+    isWeightBased: businessProfile.weightBased,
     pricePerUnit: '',
     unit: 'kg',
     image: '',
@@ -53,10 +52,10 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
   const filteredCategories = useMemo(() => {
     const query = formData.category.trim().toLocaleLowerCase();
     return query
-      ? PRODUCT_CATEGORIES.filter(category => category.toLocaleLowerCase().includes(query))
-      : PRODUCT_CATEGORIES;
-  }, [formData.category]);
-  const categoryAlreadyExists = PRODUCT_CATEGORIES.some(
+      ? productCategories.filter(category => category.toLocaleLowerCase().includes(query))
+      : productCategories;
+  }, [formData.category, productCategories]);
+  const categoryAlreadyExists = productCategories.some(
     category => category.toLocaleLowerCase() === formData.category.trim().toLocaleLowerCase()
   );
 
@@ -83,7 +82,7 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
         brand: product.brand || '',
         volumeMl: product.volumeMl?.toString() || '',
         abv: product.abv?.toString() || '',
-        ageRestricted: product.ageRestricted ?? true,
+        ageRestricted: product.ageRestricted ?? businessProfile.alcohol,
         price: product.price.toString(),
         cost: product.cost.toString(),
         stock: product.stock.toString(),
@@ -107,7 +106,7 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
         brand: '',
         volumeMl: '',
         abv: '',
-        ageRestricted: true,
+        ageRestricted: businessProfile.alcohol,
         price: '',
         cost: '',
         stock: '',
@@ -116,7 +115,7 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
         description: '',
         taxable: true,
         active: true,
-        isWeightBased: false,
+        isWeightBased: businessProfile.weightBased,
         pricePerUnit: '',
         unit: 'kg',
         image: '',
@@ -124,9 +123,15 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
       });
       setBatches([]);
     }
-  }, [product]);
+  }, [product, businessProfile]);
 
-  if (!isOpen) return null;
+  const sellingPrice = Number(formData.isWeightBased ? formData.pricePerUnit : formData.price);
+  const buyingPrice = Number(formData.cost);
+  const hasValidPrices = formData.cost.trim() !== '' && (formData.isWeightBased ? formData.pricePerUnit : formData.price).trim() !== ''
+    && Number.isFinite(sellingPrice) && sellingPrice > 0 && Number.isFinite(buyingPrice) && buyingPrice >= 0;
+  const { grossProfit, grossMargin } = calculateGrossProfit(sellingPrice, buyingPrice);
+
+  if (!isOpen || !canManageProducts) return null;
 
   const handleSubmit = async () => {
     // Validate required fields
@@ -181,7 +186,7 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
     }
 
     if (formData.isWeightBased) {
-      if (!formData.pricePerUnit || parseFloat(formData.pricePerUnit) <= 0) {
+      if (!formData.pricePerUnit.trim() || !Number.isFinite(sellingPrice) || sellingPrice <= 0) {
         await Swal.fire({
           title: 'Error!',
           text: 'Please enter a valid price per unit for weight-based product',
@@ -191,7 +196,7 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
         return;
       }
     } else {
-      if (!formData.price || parseFloat(formData.price) <= 0) {
+      if (!formData.price.trim() || !Number.isFinite(sellingPrice) || sellingPrice <= 0) {
         await Swal.fire({
           title: 'Error!',
           text: 'Please enter a valid price',
@@ -202,7 +207,7 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
       }
     }
 
-    if (!formData.cost || parseFloat(formData.cost) < 0) {
+    if (!formData.cost.trim() || !Number.isFinite(buyingPrice) || buyingPrice < 0) {
       await Swal.fire({
         title: 'Error!',
         text: 'Please enter a valid cost price (or 0 if no cost)',
@@ -214,7 +219,7 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
 
     // Only validate stock fields if inventory tracking is enabled
     if (formData.trackInventory) {
-      if (!formData.stock || parseInt(formData.stock) < 0) {
+      if (!formData.stock || !Number.isFinite(Number(formData.stock)) || Number(formData.stock) < 0 || (!formData.isWeightBased && !Number.isInteger(Number(formData.stock)))) {
         await Swal.fire({
           title: 'Error!',
           text: 'Please enter a valid stock quantity',
@@ -224,7 +229,7 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
         return;
       }
 
-      if (!formData.minStock || parseInt(formData.minStock) < 0) {
+      if (!formData.minStock || !Number.isFinite(Number(formData.minStock)) || Number(formData.minStock) < 0 || (!formData.isWeightBased && !Number.isInteger(Number(formData.minStock)))) {
         await Swal.fire({
           title: 'Error!',
           text: 'Please enter a valid minimum stock level',
@@ -242,8 +247,8 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
       barcode: formData.barcode || undefined,
       price: formData.isWeightBased ? 0 : parseFloat(formData.price),
       cost: parseFloat(formData.cost),
-      stock: formData.trackInventory ? parseInt(formData.stock) : 999999,
-      minStock: formData.trackInventory ? parseInt(formData.minStock) : 0,
+      stock: formData.trackInventory ? Number(formData.stock) : 999999,
+      minStock: formData.trackInventory ? Number(formData.minStock) : 0,
       category: formData.category,
       brand: formData.brand.trim() || undefined,
       volumeMl: formData.volumeMl ? parseInt(formData.volumeMl, 10) : undefined,
@@ -546,7 +551,7 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
           </div>
 
           <div>
-            <h3 className="text-lg font-semibold text-gray-900 mb-4">Bottle Details</h3>
+            <h3 className="text-lg font-semibold text-gray-900 mb-4">{businessProfile.alcohol ? 'Bottle Details' : 'Product Details'}</h3>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">Brand</label>
@@ -556,11 +561,11 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
                   value={formData.brand}
                   onChange={handleChange}
                   className="input"
-                  placeholder="e.g. Jameson"
+                  placeholder={businessProfile.alcohol ? 'e.g. Jameson' : 'Enter brand or manufacturer'}
                 />
               </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">Bottle or pack size (ml)</label>
+              {(businessProfile.alcohol || state.settings.businessType === 'cosmetics' || product?.volumeMl) && <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">{businessProfile.alcohol ? 'Bottle or pack size (ml)' : 'Pack size (ml)'}</label>
                 <input
                   type="number"
                   name="volumeMl"
@@ -571,8 +576,8 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
                   className="input"
                   placeholder="e.g. 750"
                 />
-              </div>
-              <div>
+              </div>}
+              {(businessProfile.alcohol || product?.abv !== undefined) && <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">Alcohol by volume (ABV %)</label>
                 <input
                   type="number"
@@ -585,7 +590,7 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
                   className="input"
                   placeholder="e.g. 40"
                 />
-              </div>
+              </div>}
               <label className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
                 <input
                   type="checkbox"
@@ -596,7 +601,7 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
                 />
                 <span>
                   <span className="block text-sm font-semibold text-gray-900">Require age verification</span>
-                  <span className="mt-1 block text-xs text-gray-600">Keep enabled for alcohol and any age-restricted product.</span>
+                  <span className="mt-1 block text-xs text-gray-600">Enable only for alcohol and other age-restricted products.</span>
                 </span>
               </label>
             </div>
@@ -625,14 +630,15 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
               {formData.isWeightBased ? (
                 <>
                   <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-2">
-                      Price per Unit *
+                    <label htmlFor="product-selling-price-per-unit" className="block text-sm font-medium text-gray-700 mb-2">
+                      Selling price per {formData.unit} ({state.settings.currency}) *
                     </label>
                     <input
                       type="number"
                       step="0.01"
                       min="0"
                       name="pricePerUnit"
+                      id="product-selling-price-per-unit"
                       value={formData.pricePerUnit}
                       onChange={handleChange}
                       required
@@ -661,14 +667,15 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
                 </>
               ) : (
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">
-                    Sale Price *
+                  <label htmlFor="product-selling-price" className="block text-sm font-medium text-gray-700 mb-2">
+                    Selling price ({state.settings.currency}) *
                   </label>
                   <input
                     type="number"
                     step="0.01"
                     min="0"
                     name="price"
+                    id="product-selling-price"
                     value={formData.price}
                     onChange={handleChange}
                     required
@@ -679,22 +686,28 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
               )}
 
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Cost Price *
+                <label htmlFor="product-buying-price" className="block text-sm font-medium text-gray-700 mb-2">
+                  Buying / cost price{formData.isWeightBased ? ` per ${formData.unit}` : ''} ({state.settings.currency}) *
                 </label>
                 <input
                   type="number"
                   step="0.01"
                   min="0"
                   name="cost"
+                  id="product-buying-price"
                   value={formData.cost}
                   onChange={handleChange}
                   required
                   className="input"
                   placeholder="0.00"
                 />
+                <p className="mt-1.5 text-xs text-gray-500">The amount paid to acquire one {formData.isWeightBased ? formData.unit : 'item'}. Used to calculate gross profit.</p>
               </div>
             </div>
+            {hasValidPrices && <div role="status" className={`mt-4 rounded-xl border p-4 ${grossProfit < 0 ? 'border-rose-200 bg-rose-50 text-rose-900' : 'border-emerald-200 bg-emerald-50 text-emerald-900'}`}>
+              <p className="text-sm font-semibold">Estimated gross {grossProfit < 0 ? 'loss' : 'profit'} per {formData.isWeightBased ? formData.unit : 'item'}: {state.settings.currency} {Math.abs(grossProfit).toFixed(2)}</p>
+              <p className="mt-1 text-xs">Gross margin: {grossMargin.toFixed(1)}% · Before discounts, tax, and operating expenses.</p>
+            </div>}
 
             <div className="mt-6 mb-4">
               <label className="flex items-center space-x-3">
@@ -718,12 +731,13 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-2">
-                    Current Stock *
+                    Current Stock{formData.isWeightBased ? ` (${formData.unit})` : ''} *
                   </label>
                   <input
                     type="number"
                     min="0"
                     name="stock"
+                    step={formData.isWeightBased ? '0.001' : '1'}
                     value={formData.stock}
                     onChange={handleChange}
                     required
@@ -734,12 +748,13 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
 
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-2">
-                    Minimum Stock Level *
+                    Minimum Stock Level{formData.isWeightBased ? ` (${formData.unit})` : ''} *
                   </label>
                   <input
                     type="number"
                     min="0"
                     name="minStock"
+                    step={formData.isWeightBased ? '0.001' : '1'}
                     value={formData.minStock}
                     onChange={handleChange}
                     required
@@ -788,8 +803,8 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
           <div>
             <div className="flex items-center justify-between mb-4">
               <div>
-                <h3 className="text-lg font-semibold text-gray-900">Batch Management</h3>
-                <p className="text-sm text-gray-600">Track manufacturing and expiry dates for better inventory control</p>
+                <h3 className="text-lg font-semibold text-gray-900">{state.settings.businessType === 'veterinary' ? 'Medicine & Feed Batches' : state.settings.businessType === 'cosmetics' ? 'Beauty Product Batches' : 'Batch Management'}</h3>
+                <p className="text-sm text-gray-600">Track batch numbers, manufacturing dates, and expiry dates</p>
               </div>
               <button
                 type="button"

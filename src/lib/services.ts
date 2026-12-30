@@ -1,4 +1,5 @@
 import { supabase } from './supabase'
+import { CURRENCY, isBusinessType } from './businessTypes'
 import type { Database, Json } from './database.types'
 import {
   Product, Customer, Sale, Discount, User, AppSettings, SalesTab, CartItem, DiscountCondition,
@@ -515,7 +516,7 @@ function mapBusinessDocument(row: Database['public']['Tables']['business_documen
     subtotal: Number(row.subtotal),
     taxAmount: Number(row.tax_amount),
     total: Number(row.total),
-    currency: row.currency,
+    currency: CURRENCY,
     notes: row.notes || undefined,
     issueDate: dateFromDb(row.issue_date),
     dueDate: row.due_date ? dateFromDb(row.due_date) : undefined,
@@ -574,7 +575,7 @@ export const businessDocumentsService = {
       subtotal: input.subtotal,
       tax_amount: input.taxAmount,
       total: input.total,
-      currency: input.currency,
+      currency: CURRENCY,
       notes: input.notes || null,
       due_date: input.dueDate || null,
       valid_until: input.validUntil || null,
@@ -1128,6 +1129,12 @@ export const discountsService = {
 
 // Settings Service
 export const settingsService = {
+  async getBusinessType(businessId: string): Promise<AppSettings['businessType']> {
+    const { data, error } = await supabase.from('businesses').select('*').eq('id', businessId).single()
+    if (error) throw error
+    return isBusinessType(data.business_type) ? data.business_type : 'retail'
+  },
+
   async get(): Promise<AppSettings> {
     const { data, error } = await supabase
       .from('app_settings')
@@ -1138,13 +1145,14 @@ export const settingsService = {
     if (error) throw error
 
     return {
-      storeName: data.store_name || 'Liquor Store',
+      businessType: await settingsService.getBusinessType(data.business_id),
+      storeName: data.store_name || 'Jay POS Ltd',
       storeAddress: data.store_address || '',
       storePhone: data.store_phone || '',
       storeEmail: data.store_email || '',
       storeLogo: data.store_logo || undefined,
       taxRate: data.tax_rate || 0,
-      currency: data.currency || 'KES',
+      currency: CURRENCY,
       interfaceMode: data.interface_mode as AppSettings['interfaceMode'] || 'touch',
       autoBackup: data.auto_backup ?? true,
       receiptPrinter: data.receipt_printer ?? true,
@@ -1174,7 +1182,7 @@ export const settingsService = {
         store_email: settings.storeEmail,
         store_logo: settings.storeLogo,
         tax_rate: settings.taxRate,
-        currency: settings.currency,
+        currency: CURRENCY,
         interface_mode: settings.interfaceMode,
         auto_backup: settings.autoBackup,
         receipt_printer: settings.receiptPrinter,
@@ -1189,13 +1197,14 @@ export const settingsService = {
     if (error) throw error
 
     return {
-      storeName: data.store_name || 'Liquor Store',
+      businessType: await settingsService.getBusinessType(data.business_id),
+      storeName: data.store_name || 'Jay POS Ltd',
       storeAddress: data.store_address || '',
       storePhone: data.store_phone || '',
       storeEmail: data.store_email || '',
       storeLogo: data.store_logo || undefined,
       taxRate: data.tax_rate || 0,
-      currency: data.currency || 'KES',
+      currency: CURRENCY,
       interfaceMode: data.interface_mode as AppSettings['interfaceMode'] || 'touch',
       autoBackup: data.auto_backup ?? true,
       receiptPrinter: data.receipt_printer ?? true,

@@ -11,6 +11,7 @@ export interface Database {
     Tables: {
       businesses: {
         Row: {
+          business_type: string
           billing_exempt: boolean
           created_at: string
           id: string
@@ -23,6 +24,7 @@ export interface Database {
           updated_at: string
         }
         Insert: {
+          business_type?: string
           billing_exempt?: boolean
           created_at?: string
           id?: string
@@ -35,6 +37,7 @@ export interface Database {
           updated_at?: string
         }
         Update: {
+          business_type?: string
           billing_exempt?: boolean
           created_at?: string
           id?: string
@@ -56,7 +59,11 @@ export interface Database {
           fee_type: string
           id: string
           lipwa_payment_attempt_id: string | null
-          mpesa_receipt: string
+          mpesa_receipt: string | null
+          payment_method: string
+          payment_reference: string | null
+          manual_request_id: string | null
+          manual_fee_type: string | null
           note: string | null
           paid_at: string
           recorded_by: string
@@ -68,7 +75,11 @@ export interface Database {
           fee_type: string
           id?: string
           lipwa_payment_attempt_id?: string | null
-          mpesa_receipt: string
+          mpesa_receipt?: string | null
+          payment_method?: string
+          payment_reference?: string | null
+          manual_request_id?: string | null
+          manual_fee_type?: string | null
           note?: string | null
           paid_at?: string
           recorded_by: string
@@ -80,7 +91,11 @@ export interface Database {
           fee_type?: string
           id?: string
           lipwa_payment_attempt_id?: string | null
-          mpesa_receipt?: string
+          mpesa_receipt?: string | null
+          payment_method?: string
+          payment_reference?: string | null
+          manual_request_id?: string | null
+          manual_fee_type?: string | null
           note?: string | null
           paid_at?: string
           recorded_by?: string
@@ -191,6 +206,7 @@ export interface Database {
       }
       app_settings: {
         Row: {
+          business_id: string
           auto_backup: boolean | null
           created_at: string | null
           currency: string | null

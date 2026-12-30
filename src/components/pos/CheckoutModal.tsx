@@ -9,6 +9,7 @@ import { supabase } from '../../lib/supabase';
 import { swalConfig } from '../../lib/sweetAlert';
 import { preparePaymentSound } from '../../lib/paymentSound';
 import { CashierPinModal } from '../auth/CashierPinModal';
+import { getSaleLabel } from '../../lib/businessTypes';
 
 function checkoutFailureMessage(error: unknown) {
   const message = error && typeof error === 'object' && 'message' in error
@@ -205,7 +206,7 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
   const taxAmount = (subtotal - totalDiscount) * (state.settings.taxRate / 100);
   const total = subtotal - totalDiscount + taxAmount;
   const change = parseFloat(amountPaid) - total;
-  const requiresAgeVerification = [...state.cart, ...freeGifts].some(item => item.product.ageRestricted !== false);
+  const requiresAgeVerification = [...state.cart, ...freeGifts].some(item => item.product.ageRestricted === true);
 
   // Check if payment can be processed
   const canProcessPayment = () => {
@@ -219,7 +220,7 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
         && Math.abs(total - Math.round(total)) < 0.0001
         && Math.round(total) >= 10;
     }
-    return paymentMethod === 'mpesa' || paymentMethod === 'bank';
+    return paymentMethod === 'bank';
   };
 
   const updateReviewQuantity = (index: number, quantity: number) => {
@@ -430,7 +431,7 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
                   <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4">
                     <h3 className="font-semibold text-amber-950">Confirm the products before checkout</h3>
                     <p className="mt-1 text-sm text-amber-900">Change quantities, remove an item, or return to the product grid to add more.</p>
-                    <p className="mt-2 text-sm font-semibold text-amber-950">Table: {state.salesTabs.find(tab => tab.id === state.activeSalesTab)?.name || 'Sale'} · Cashier: {state.currentUser?.name || profile?.name || profile?.phone || user?.phone || 'Unknown'}</p>
+                    <p className="mt-2 text-sm font-semibold text-amber-950">{getSaleLabel(state.settings.businessType)}: {state.salesTabs.find(tab => tab.id === state.activeSalesTab)?.name || 'Sale'} · Cashier: {state.currentUser?.name || profile?.name || profile?.phone || user?.phone || 'Unknown'}</p>
                   </div>
 
                   {state.selectedCustomer && (
@@ -671,7 +672,7 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
 
               <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-950">
                 <p className="font-semibold">Payment cashier: {state.currentUser?.name || profile?.name || profile?.phone || user?.phone || 'Unknown'}</p>
-                <p className="mt-1">Table: {activeTabForDisplay?.name || 'Sale'}</p>
+                <p className="mt-1">{getSaleLabel(state.settings.businessType)}: {activeTabForDisplay?.name || 'Sale'}</p>
                 {isPrivilegedUser && activeTabOwnerName && activeTabForDisplay?.userId !== user?.id && (
                   <p className="mt-1">Saved by cashier: {activeTabOwnerName}</p>
                 )}

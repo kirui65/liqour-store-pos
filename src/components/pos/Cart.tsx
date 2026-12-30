@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Trash2, Plus, Minus, User, Percent, FileText, ShoppingCart, X, Printer, ShieldCheck } from 'lucide-react';
 import { CartItem, Customer } from '../../types';
 import { useApp } from '../../context/SupabaseAppContext';
+import { getBusinessProfile } from '../../lib/businessTypes';
 
 interface CartProps {
   onCheckout: () => void;
@@ -309,7 +310,7 @@ export function Cart({ onCheckout, onSaveOrder, onPrintBill, onClose, className 
               }`}
             >
               <FileText className="h-4 w-4" />
-              <span>Save table order</span>
+              <span>{getBusinessProfile(state.settings.businessType).tables ? 'Save table order' : 'Hold sale'}</span>
             </button>
           </div>
         </div>

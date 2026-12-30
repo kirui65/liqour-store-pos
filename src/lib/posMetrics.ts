@@ -1,3 +1,12 @@
+import type { CartItem } from '../types';
+
+export function calculateSaleCost(items: CartItem[], freeGifts: CartItem[] = []): number {
+  return [...items, ...freeGifts].reduce((total, item) => {
+    const quantity = item.product.isWeightBased ? (item.weight ?? 1) * item.quantity : item.quantity;
+    return total + (item.product.cost || 0) * quantity;
+  }, 0);
+}
+
 export function calculateExpectedTillCash(
   openingFloat: number,
   cashSales: number,

@@ -1,6 +1,14 @@
-# Liquor Store POS
+# Jay POS Ltd
 
-A bottle shop point of sale built with React, TypeScript, and Supabase. It includes product inventory, bottle details, sales, customer management, reporting, and a cashier age check for restricted products.
+A general point of sale built with React, TypeScript, and Supabase for retail shops, butcheries, liquor stores, bars, cosmetics shops, and veterinary shops. Each business type gets relevant categories, product defaults, and sales labels within the existing responsive theme. All prices, receipts, reports, and documents display Kenyan shillings (KSh).
+
+### Business types and fresh setup
+
+The platform owner selects the business type during onboarding. Retail uses ordinary product sales; butcheries default to prices per kg with fractional stock; bars use table bills; liquor stores expose bottle details and age checks; cosmetics and veterinary shops emphasize brands, batches, and expiry dates. Age verification remains available for individually restricted products in every business type.
+
+Fresh installations start with general retail defaults and KSh settings. There is no automatic liquor-store profile or demo discount data. Initialize the base schema, create the root owner Auth account, and apply all tracked migrations using the setup sequence below.
+
+Deploy all Edge Functions, configure the email and payment secrets, and build the frontend using the new project URL and public anon key. The shared business profiles are bundled with the functions.
 
 ## 🚀 Features
 
@@ -89,16 +97,21 @@ A bottle shop point of sale built with React, TypeScript, and Supabase. It inclu
    
    **Option A: Initialize a new database**
    
-   For a new database, run `supabase_init.sql` in your Supabase SQL editor, then apply the tracked Supabase migrations. The migrations add spotchecks, cashier accounts, role enforcement, PIN throttling, atomic sale/inventory rules, and business tenancy.
-   ```sql
-   -- Copy and paste the content from supabase_init.sql
-   ```
-   
+   For a new database, run these steps in order:
+
+   1. Run the complete content of `supabase_init.sql` in the Supabase SQL editor.
+   2. Create the Auth user for `pkor2003@gmail.com` in Authentication → Users. The platform-owner migration requires this account before it runs.
+   3. Link the project and run `supabase db push --remote=<project-ref>` to apply every tracked migration, including the general POS migration.
+   4. Configure `RESEND_API_KEY` and `RESEND_FROM_EMAIL` as Edge Function secrets for email sign-in. Configure `LIPWA_CREDENTIALS_ENCRYPTION_KEY` before connecting Lipwa.
+   5. Deploy all functions with `supabase functions deploy --remote=<project-ref> --use-api`.
+
+   The tracked migrations add spotchecks, cashier accounts, role enforcement, PIN throttling, atomic sale/inventory rules, business tenancy, and the six business profiles.
+
    This script will:
    - Create all required tables with proper structure
    - Set up indexes for optimal performance
    - Configure Row Level Security (RLS) policies
-   - Insert default data (categories, settings, sample discounts)
+   - Insert KSh settings and general retail categories
    - Create necessary functions and triggers
    
    **Option B: Manual Database Setup**
@@ -130,20 +143,15 @@ A bottle shop point of sale built with React, TypeScript, and Supabase. It inclu
    Push the Auth settings and deploy the account functions after applying the migration:
    ```bash
    supabase config push
-   supabase functions deploy cashier-pin create-user update-user create-business set-business-status --remote=<project-ref> --use-api
+   supabase functions deploy --remote=<project-ref> --use-api
    ```
    The cashier PIN function checks the cashier’s confirmed phone and PIN through Supabase Auth and rate-limits repeated attempts. Staff and business provisioning functions use the server-side service role secret; never expose that secret in a `VITE_` variable.
 
 5. **Initial Application Setup**
    
-   After database setup, create the first Auth user in Supabase Dashboard → Authentication → Users. Then mark one trusted account as the platform owner in the SQL Editor. Replace the example email with that account’s email:
-   ```sql
-   UPDATE public.users
-   SET is_platform_owner = true, active = true, permissions = '{}'
-   WHERE email = 'owner@example.com';
-   ```
+   The migrations activate `pkor2003@gmail.com` as the root platform owner. Create that Auth account before applying the migrations. Other staff accounts are created from the application.
 
-   Sign in with that account, open **Businesses**, and either create a business with its first manager or assign a manager to the existing legacy business. Share the manager’s temporary password directly with them.
+   Sign in as the root owner, open **Businesses**, and create each business with its first manager and selected business type. Share the manager’s temporary password directly with them.
 
    The role hierarchy is:
    - **Platform Owner**: uses a separate control center to onboard businesses, create manager/admin/cashier accounts, and stop or resume a business POS. Platform owners cannot sell or create orders. Platform owner status is assigned manually, not through staff management.
@@ -176,6 +184,19 @@ A bottle shop point of sale built with React, TypeScript, and Supabase. It inclu
    npm run lint
    ```
 
+### Render website deployment
+
+Deploy this repository as a Render Static Site in the **Jay Pos Ltd** project and **Production** environment. The database, authentication, and Edge Functions run on the existing Supabase project.
+
+- Branch: `main`
+- Build command: `npm ci --include=dev && npm run build`
+- Publish directory: `dist`
+- Build environment: `SKIP_INSTALL_DEPS=true`, `VITE_SUPABASE_URL`, and the public `VITE_SUPABASE_ANON_KEY`
+- Node.js version: pinned by `.node-version`
+- Rewrite: `/*` to `/index.html`
+
+Store build variables in Render environment settings. Keep `.env.local` outside Git and keep service-role credentials in Supabase Edge Function secrets. Add the deployed website origin to the Supabase Auth redirect allowlist. Automatic deployment follows pushes to the connected `main` branch.
+
 ## 🏗️ Project Structure
 
 ```
@@ -203,7 +224,7 @@ src/
 
 ## 🗄️ Database Files
 
-- **`supabase_init.sql`** - Creates the database tables, indexes, policies, triggers, and liquor store defaults for a new database.
+- **`supabase_init.sql`** - Creates the database tables, indexes, policies, triggers, and general retail defaults for a new database.
 - **`supabase_liquor_store_migration.sql`** - Adds bottle metadata and age-check fields to an existing database.
 - **`supabase_pos_operations_migration.sql`** - Adds shift reconciliation and supplier purchase order tables and procedures to an existing database.
 
@@ -286,8 +307,16 @@ npm run test
 
 ### Test Coverage
 - Unit tests for utilities and services
-- Component testing with React Testing Library
-- Integration tests for key workflows
+- Server-rendered component checks for authentication, business types, and manual payment controls
+- Billing Edge Function request tests with Auth and database calls stubbed
+
+Run migration and database authorization checks with PostgreSQL server tools installed:
+
+```bash
+python3 scripts/verify-database.py
+```
+
+The script creates an isolated local cluster, applies the base schema and every tracked migration, and tests manual billing, retry safety, duplicate references, subscription access, product permissions, tenant privacy, and sale cost snapshots. It stops the test server afterward and keeps its temporary diagnostic files. Set `PG_BIN` if PostgreSQL tools are outside `/usr/lib/postgresql/16/bin` and your `PATH`. The test cluster emulates the Auth SQL interfaces; deployed sign-in and Edge gateway behavior require separate checks.
 
 ## 🤝 Contributing
 

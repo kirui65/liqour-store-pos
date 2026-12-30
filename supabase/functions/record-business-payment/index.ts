@@ -1,4 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { BILLING_FEES, validateManualPayment } from '../_shared/businessBilling.ts'
+import type { ManualFeeType } from '../_shared/businessBilling.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -44,6 +46,28 @@ Deno.serve(async request => {
     body = await request.json()
   } catch {
     return respond(400, { error: 'A valid JSON request is required.' })
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return respond(400, { error: 'A valid JSON object is required.' })
+
+  if (body.payment_method !== undefined) {
+    const validationError = validateManualPayment(body)
+    if (validationError) return respond(400, { error: validationError })
+    const { data: business, error: paymentError } = await admin.rpc('record_manual_business_payment', {
+      p_business_id: body.business_id,
+      p_fee_type: body.fee_type,
+      p_payment_method: body.payment_method,
+      p_payment_reference: typeof body.payment_reference === 'string' ? body.payment_reference.trim() : null,
+      p_note: typeof body.note === 'string' ? body.note.trim() : null,
+      p_request_id: body.request_id,
+      p_recorded_by: authData.user.id,
+    })
+    if (paymentError) {
+      if (paymentError.code === '23505') return respond(409, { error: 'This payment reference is already recorded.' })
+      if (paymentError.code === '42501') return respond(403, { error: 'Only an active platform owner can record business payments.' })
+      if (paymentError.code === 'P0001') return respond(409, { error: paymentError.message })
+      return respond(500, { error: 'Could not record this payment. Retry with the same payment details.' })
+    }
+    return respond(200, { recorded: true, amount_kes: BILLING_FEES[body.fee_type as ManualFeeType], business })
   }
 
   const businessId = typeof body.business_id === 'string' ? body.business_id : ''

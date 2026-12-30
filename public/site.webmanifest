@@ -1,9 +1,9 @@
 {
-  "name": "Liquor Store POS",
-  "short_name": "Liquor POS",
+  "name": "Jay POS Ltd",
+  "short_name": "Jay POS",
   "icons": [
     {
-      "src": "/liquor-mark.svg",
+      "src": "/jay-pos-mark.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any maskable"

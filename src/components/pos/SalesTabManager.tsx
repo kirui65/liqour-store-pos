@@ -5,9 +5,11 @@ import { SalesTab } from '../../types';
 import { salesTabsService } from '../../lib/services';
 import { useAuth } from '../../context/AuthContext';
 import { swalConfig } from '../../lib/sweetAlert';
+import { getSaleLabel } from '../../lib/businessTypes';
 
 export function SalesTabManager() {
   const { state, dispatch } = useApp();
+  const saleLabel = getSaleLabel(state.settings.businessType);
   const { user, profile } = useAuth();
   const isPrivileged = profile?.role === 'admin' || profile?.role === 'manager';
   const [showNewTable, setShowNewTable] = useState(false);
@@ -15,8 +17,8 @@ export function SalesTabManager() {
 
   const openNewTableDialog = () => {
     let tableNumber = 1;
-    while (state.salesTabs.some(tab => tab.name.trim().toLowerCase() === `table ${tableNumber}`)) tableNumber += 1;
-    setTableName(`Table ${tableNumber}`);
+    while (state.salesTabs.some(tab => tab.name.trim().toLowerCase() === `${saleLabel.toLowerCase()} ${tableNumber}`)) tableNumber += 1;
+    setTableName(`${saleLabel} ${tableNumber}`);
     setShowNewTable(true);
   };
 
@@ -24,11 +26,11 @@ export function SalesTabManager() {
     if (!user) return;
     const normalizedName = tableName.trim();
     if (!normalizedName) {
-      swalConfig.warning('Enter a table name or number.');
+      swalConfig.warning(`Enter a ${saleLabel.toLowerCase()} name or number.`);
       return;
     }
     if (state.salesTabs.some(tab => tab.name.trim().toLowerCase() === normalizedName.toLowerCase())) {
-      swalConfig.warning('That table already has an open bill. Select it from the table list.');
+      swalConfig.warning(`That ${saleLabel.toLowerCase()} already has an open bill. Select it from the list.`);
       return;
     }
     
@@ -64,7 +66,7 @@ export function SalesTabManager() {
       setShowNewTable(false);
     } catch (error) {
       console.error('Error creating new tab:', error);
-      swalConfig.error('Could not open the table. Please try again.');
+      swalConfig.error(`Could not open the ${saleLabel.toLowerCase()}. Please try again.`);
     }
   };
 
@@ -72,7 +74,7 @@ export function SalesTabManager() {
     if (state.salesTabs.length > 1) {
       const tab = state.salesTabs.find(entry => entry.id === tabId);
       if (tab?.cart.length) {
-        swalConfig.warning(`${tab.name} still has an unpaid bill. Complete payment or remove its items before closing the table.`);
+        swalConfig.warning(`${tab.name} still has an unpaid bill. Complete payment or remove its items before closing the ${saleLabel.toLowerCase()}.`);
         return;
       }
       try {
@@ -80,7 +82,7 @@ export function SalesTabManager() {
         dispatch({ type: 'REMOVE_SALES_TAB', payload: tabId });
       } catch (error) {
         console.error('Error closing tab:', error);
-        swalConfig.error('Could not close this table. Please try again.');
+        swalConfig.error(`Could not close this ${saleLabel.toLowerCase()}. Please try again.`);
       }
     }
   };
@@ -192,8 +194,8 @@ export function SalesTabManager() {
           type="button"
           onClick={openNewTableDialog}
           className="w-12 h-10 bg-green-600 hover:bg-green-700 text-white rounded-md transition-colors flex items-center justify-center mx-auto"
-          title="Open Table"
-          aria-label="Open a new table bill"
+          title={`Open ${saleLabel.toLowerCase()}`}
+          aria-label={`Open a new ${saleLabel.toLowerCase()} bill`}
         >
           <Plus className="h-4 w-4" />
         </button>
@@ -203,12 +205,12 @@ export function SalesTabManager() {
         <div className="fixed inset-0 z-[70] flex items-center justify-center bg-gray-950/50 p-4">
           <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-2xl">
             <div className="mb-4 flex items-center justify-between">
-              <h2 className="text-lg font-bold text-gray-900">Open a table bill</h2>
+              <h2 className="text-lg font-bold text-gray-900">Open a {saleLabel.toLowerCase()} bill</h2>
               <button type="button" onClick={() => setShowNewTable(false)} className="rounded-lg p-2 text-gray-500 hover:bg-gray-100" aria-label="Close dialog">
                 <X className="h-5 w-5" />
               </button>
             </div>
-            <label htmlFor="new-table-name" className="mb-2 block text-sm font-medium text-gray-700">Table name or number</label>
+            <label htmlFor="new-table-name" className="mb-2 block text-sm font-medium text-gray-700">{saleLabel} name or number</label>
             <input
               id="new-table-name"
               autoFocus
@@ -216,11 +218,11 @@ export function SalesTabManager() {
               onChange={event => setTableName(event.target.value)}
               onKeyDown={event => { if (event.key === 'Enter') void createNewTab(); }}
               className="input w-full"
-              placeholder="Table 1"
+              placeholder={`${saleLabel} 1`}
             />
             <div className="mt-5 flex justify-end gap-2">
               <button type="button" onClick={() => setShowNewTable(false)} className="btn btn-secondary">Cancel</button>
-              <button type="button" onClick={() => void createNewTab()} className="btn btn-primary">Open table</button>
+              <button type="button" onClick={() => void createNewTab()} className="btn btn-primary">Open {saleLabel.toLowerCase()}</button>
             </div>
           </div>
         </div>

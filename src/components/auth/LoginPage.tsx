@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { ArrowUpRight, Eye, EyeOff, Lock, Mail, MessageCircle, Phone, Store, Users, Wine } from 'lucide-react';
+import { ArrowUpRight, Eye, EyeOff, Lock, Mail, Phone, Store, Users } from 'lucide-react';
+import { WhatsAppIcon } from '../icons/WhatsAppIcon';
 import { useAuth } from '../../context/AuthContext';
 
 type LoginMode = 'cashier' | 'admin';
 
 const ONBOARDING_WHATSAPP_URL = `https://wa.me/254725510204?text=${encodeURIComponent(
-  'Hello, I am interested in onboarding my business to Liquor Store POS. Please share the next steps.'
+  'Hello, I am interested in onboarding my business to Jay POS Ltd. Please share the next steps.'
 )}`;
 
 export function LoginPage() {
@@ -68,7 +69,7 @@ export function LoginPage() {
     }
   };
 
-  const useDifferentAccount = async () => {
+  const handleDifferentAccount = async () => {
     await cancelPendingLogin();
     setEmailOtp('');
     setPassword('');
@@ -79,15 +80,15 @@ export function LoginPage() {
       <div className="w-full max-w-md animate-fade-in">
         <div className="text-center mb-6">
           <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl mb-4 shadow-lg" style={{ background: 'linear-gradient(135deg, var(--brand-wine), var(--brand-wine-dark))' }}>
-            <Wine className="h-8 w-8 text-white" />
+            <Store className="h-8 w-8 text-white" />
           </div>
-          <h1 className="text-2xl font-bold text-gray-900 mb-2">Liquor Store POS</h1>
+          <h1 className="text-2xl font-bold text-gray-900 mb-2">Jay POS Ltd</h1>
           <p className="text-gray-600">{mode === 'cashier' ? 'Cashier sign-in' : 'Administrator sign-in'}</p>
         </div>
 
         <div className="card p-8 shadow-lg border-0">
           <div className="mb-6 grid grid-cols-2 gap-2 rounded-xl bg-gray-100 p-1">
-            <button type="button" onClick={() => { if (loginOtpRequired) void useDifferentAccount(); setMode('cashier'); }} aria-pressed={mode === 'cashier'} className={`rounded-lg px-3 py-2 text-sm font-semibold ${mode === 'cashier' ? 'bg-white text-amber-900 shadow-sm' : 'text-gray-600'}`}>
+            <button type="button" onClick={() => { if (loginOtpRequired) void handleDifferentAccount(); setMode('cashier'); }} aria-pressed={mode === 'cashier'} className={`rounded-lg px-3 py-2 text-sm font-semibold ${mode === 'cashier' ? 'bg-white text-amber-900 shadow-sm' : 'text-gray-600'}`}>
               Cashier PIN
             </button>
             <button type="button" onClick={() => setMode('admin')} aria-pressed={mode === 'admin'} className={`rounded-lg px-3 py-2 text-sm font-semibold ${mode === 'admin' ? 'bg-white text-amber-900 shadow-sm' : 'text-gray-600'}`}>
@@ -165,7 +166,7 @@ export function LoginPage() {
 
           {mode === 'admin' && loginOtpRequired && (
             <div className="mt-3 flex justify-between text-sm">
-              <button type="button" onClick={() => void useDifferentAccount()} className="font-semibold text-gray-600 hover:text-gray-900">Use a different account</button>
+              <button type="button" onClick={() => void handleDifferentAccount()} className="font-semibold text-gray-600 hover:text-gray-900">Use a different account</button>
               <button type="button" onClick={() => void resendOtp()} disabled={otpSending} className="font-semibold text-amber-800 hover:text-amber-900 disabled:opacity-50">Resend code</button>
             </div>
           )}
@@ -187,9 +188,10 @@ export function LoginPage() {
                 href={ONBOARDING_WHATSAPP_URL}
                 target="_blank"
                 rel="noopener noreferrer"
+                aria-label="Request business onboarding on WhatsApp"
                 className="btn group mt-4 flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 font-semibold text-white shadow-sm transition hover:bg-emerald-800 hover:shadow-md focus:ring-2 focus:ring-emerald-600 focus:ring-offset-2"
               >
-                <MessageCircle className="h-4 w-4" />
+                <WhatsAppIcon className="h-5 w-5 shrink-0" />
                 <span>Request business onboarding</span>
                 <ArrowUpRight className="h-4 w-4 opacity-80 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
               </a>

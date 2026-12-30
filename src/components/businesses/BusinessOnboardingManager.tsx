@@ -1,5 +1,8 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
-import { AlertCircle, Building2, KeyRound, LogOut, Mail, Plus, Power, ShieldCheck, Smartphone, Store, UserRound, UserRoundPlus, Users, X } from 'lucide-react';
+import { AlertCircle, Banknote, Building2, KeyRound, LogOut, Mail, Plus, Power, ShieldCheck, Smartphone, Store, UserRound, UserRoundPlus, Users, X } from 'lucide-react';
+import { ManualPaymentDialog } from './ManualPaymentDialog';
+import { MANUAL_PAYMENT_METHODS } from '../../../supabase/functions/_shared/businessBilling';
+import type { ManualPaymentMethod } from '../../../supabase/functions/_shared/businessBilling';
 import { useAuth } from '../../context/AuthContext';
 import { useApp } from '../../context/SupabaseAppContext';
 import type { User } from '../../types';
@@ -8,6 +11,8 @@ import { usersService } from '../../lib/services';
 import { swalConfig } from '../../lib/sweetAlert';
 import { UserModal } from '../users/UserModal';
 import { LipwaConnectionDialog } from './LipwaConnectionDialog';
+import { BUSINESS_PROFILES, getBusinessProfile, isBusinessType } from '../../lib/businessTypes';
+import type { BusinessType } from '../../lib/businessTypes';
 
 type BusinessStatus = 'active' | 'suspended';
 type StaffRole = 'manager' | 'admin' | 'cashier';
@@ -17,6 +22,7 @@ const ONBOARDING_FEE_KES = 2500;
 const MONTHLY_FEE_KES = 1700;
 
 interface BusinessRow {
+  business_type?: string;
   id: string;
   name: string;
   status: BusinessStatus;
@@ -33,12 +39,15 @@ interface BillingPaymentRow {
   business_id: string;
   fee_type: BillingFeeType;
   amount_kes: number;
-  mpesa_receipt: string;
+  mpesa_receipt: string | null;
+  payment_method: ManualPaymentMethod;
+  payment_reference: string | null;
   paid_at: string;
   note: string | null;
 }
 
 interface OnboardingForm {
+  businessType: BusinessType;
   businessName: string;
   managerName: string;
   username: string;
@@ -57,6 +66,7 @@ interface StaffForm {
 }
 
 const emptyForm: OnboardingForm = {
+  businessType: 'retail',
   businessName: '',
   managerName: '',
   username: '',
@@ -103,10 +113,6 @@ function hasBillingAccess(business: BusinessRow) {
   return hasPaidOnboardingFee(business) && hasCurrentSubscription(business);
 }
 
-function canUseBusiness(business: BusinessRow) {
-  return business.status === 'active' && hasBillingAccess(business);
-}
-
 function formatKes(amount: number) {
   return `KSh ${new Intl.NumberFormat('en-KE').format(amount)}`;
 }
@@ -125,6 +131,7 @@ export function BusinessOnboardingManager() {
   const [accountOpen, setAccountOpen] = useState(false);
   const [statusBusinessId, setStatusBusinessId] = useState<string | null>(null);
   const [paymentBusiness, setPaymentBusiness] = useState<BusinessRow | null>(null);
+  const [manualPaymentBusiness, setManualPaymentBusiness] = useState<BusinessRow | null>(null);
   const [paymentType, setPaymentType] = useState<BillingFeeType>('onboarding');
   const [paymentPhone, setPaymentPhone] = useState('');
   const [paymentAttemptId, setPaymentAttemptId] = useState<string | null>(null);
@@ -156,13 +163,13 @@ export function BusinessOnboardingManager() {
     setError('');
     try {
       const [businessResult, staffResult, paymentResult] = await Promise.all([
-        supabase.from('businesses').select('id, name, status, created_at, billing_exempt, onboarding_fee_paid_at, onboarding_fee_waived_at, subscription_expires_at').order('name'),
+        supabase.from('businesses').select('*').order('name'),
         usersService.getAll(),
-        supabase.from('business_billing_payments').select('id, business_id, fee_type, amount_kes, mpesa_receipt, paid_at, note').order('paid_at', { ascending: false }),
+        supabase.from('business_billing_payments').select('id, business_id, fee_type, amount_kes, mpesa_receipt, payment_method, payment_reference, paid_at, note').order('paid_at', { ascending: false }),
       ]);
       if (businessResult.error) throw businessResult.error;
       if (paymentResult.error) throw paymentResult.error;
-      const managerByBusiness = new Map<string, { name: string; email: string }>();
+      const managerByBusiness = new Map<string, { name: string; email: string; phone?: string }>();
       for (const staff of staffResult) {
         if (staff.role === 'manager' && staff.active && staff.businessId && !managerByBusiness.has(staff.businessId)) {
           managerByBusiness.set(staff.businessId, { name: staff.name, email: staff.email, phone: staff.phone });
@@ -317,6 +324,7 @@ export function BusinessOnboardingManager() {
       }>('create-business', {
         body: {
           ...(targetBusiness ? { business_id: targetBusiness.id } : { business_name: form.businessName.trim() }),
+          business_type: form.businessType,
           manager_name: form.managerName.trim(),
           username: form.username.trim(),
           email: form.email.trim(),
@@ -326,7 +334,7 @@ export function BusinessOnboardingManager() {
       if (invokeError) throw invokeError;
       if (!data?.manager) throw new Error('The onboarding service returned no manager account.');
       const name = targetBusiness?.name || form.businessName.trim();
-      setSuccess(`${name} has been created. Collect the ${formatKes(ONBOARDING_FEE_KES)} onboarding fee and first ${formatKes(MONTHLY_FEE_KES)} month through Lipwa. The manager can sign in once billing is active.`);
+      setSuccess(`${name} has been created. Collect the ${formatKes(ONBOARDING_FEE_KES)} onboarding fee and first ${formatKes(MONTHLY_FEE_KES)} month through Lipwa, or use Record payment received for a payment already made. The manager can sign in once billing is active.`);
       setTargetBusiness(null);
       setForm(emptyForm);
       await loadBusinesses();
@@ -495,7 +503,7 @@ export function BusinessOnboardingManager() {
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <p className="text-sm font-bold text-amber-950">Business pricing</p>
-              <p className="mt-1 text-sm leading-6 text-amber-900">One-time onboarding: <strong>{formatKes(ONBOARDING_FEE_KES)}</strong>. Monthly subscription: <strong>{formatKes(MONTHLY_FEE_KES)}</strong>. New businesses need both the onboarding fee and first month ({formatKes(ONBOARDING_FEE_KES + MONTHLY_FEE_KES)}) before POS access. Lipwa confirms M-Pesa payments automatically. Existing businesses remain grandfathered.</p>
+              <p className="mt-1 text-sm leading-6 text-amber-900">One-time onboarding: <strong>{formatKes(ONBOARDING_FEE_KES)}</strong>. Monthly subscription: <strong>{formatKes(MONTHLY_FEE_KES)}</strong>. New businesses need both fees ({formatKes(ONBOARDING_FEE_KES + MONTHLY_FEE_KES)}) before POS access. Collect through Lipwa or record an already received cash, bank, direct M-Pesa, or other payment.</p>
             </div>
             <button onClick={() => setLipwaConnectionTarget({ scope: 'platform' })} className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-xl border border-amber-300 bg-white px-3 text-sm font-semibold text-amber-950 hover:bg-amber-100"><KeyRound className="h-4 w-4" /> Platform Lipwa setup</button>
           </div>
@@ -537,6 +545,7 @@ export function BusinessOnboardingManager() {
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
                             <p className="truncate font-semibold text-slate-950">{business.name}</p>
+                            <span className="text-xs font-medium text-slate-500">{getBusinessProfile(business.business_type).label}</span>
                             <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${accessReady ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-800'}`}>
                               {billingLabel}
                             </span>
@@ -562,6 +571,7 @@ export function BusinessOnboardingManager() {
                     </div>
                     <div className="flex flex-wrap gap-2 pl-[3.25rem]">
                       <button onClick={() => openPaymentDialog(business)} className="inline-flex min-h-9 items-center gap-2 rounded-lg bg-amber-700 px-3 py-2 text-xs font-semibold text-white transition hover:bg-amber-800"><Smartphone className="h-4 w-4" /> Collect with Lipwa</button>
+                      <button onClick={() => { setError(''); setManualPaymentBusiness(business); }} className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900 transition hover:bg-amber-100"><Banknote className="h-4 w-4" /> Record payment received</button>
                       <button onClick={() => setLipwaConnectionTarget({ scope: 'business', businessId: business.id, businessName: business.name })} className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"><KeyRound className="h-4 w-4" /> Lipwa POS setup</button>
                       {!business.manager && business.status === 'active' && (
                         <button onClick={() => openManagerSetup(business)} className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"><UserRoundPlus className="h-4 w-4" /> Assign first manager</button>
@@ -581,7 +591,20 @@ export function BusinessOnboardingManager() {
             <form onSubmit={handleOnboardingSubmit} className="mt-5 space-y-4">
               {!targetBusiness && (
                 <label className="block text-sm font-medium text-slate-700">Business name
-                  <input required value={form.businessName} onChange={event => setForm(current => ({ ...current, businessName: event.target.value }))} className="input mt-1.5 w-full" placeholder="e.g. Riverside Liquor" />
+                  <input required value={form.businessName} onChange={event => setForm(current => ({ ...current, businessName: event.target.value }))} className="input mt-1.5 w-full" placeholder="e.g. Riverside Shop" />
+                </label>
+              )}
+              {!targetBusiness && (
+                <label className="block text-sm font-medium text-slate-700">Business type
+                  <select required value={form.businessType} onChange={event => {
+                    const businessType = event.target.value;
+                    if (isBusinessType(businessType)) setForm(current => ({ ...current, businessType }));
+                  }} className="select mt-1.5 w-full">
+                    {Object.entries(BUSINESS_PROFILES).map(([value, businessProfile]) => (
+                      <option key={value} value={value}>{businessProfile.label}</option>
+                    ))}
+                  </select>
+                  <span className="mt-1.5 block text-xs font-normal text-slate-500">{getBusinessProfile(form.businessType).description}</span>
                 </label>
               )}
               <label className="block text-sm font-medium text-slate-700">Manager full name
@@ -684,13 +707,21 @@ export function BusinessOnboardingManager() {
                     <p className="text-sm text-slate-500">No payments recorded.</p>
                   ) : billingPayments.filter(payment => payment.business_id === paymentBusiness.id).slice(0, 6).map(payment => (
                     <div key={payment.id} className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 px-3 py-2 text-sm">
-                      <div><p className="font-semibold text-slate-800">{payment.fee_type === 'onboarding' ? 'Onboarding' : 'Monthly subscription'} · {formatKes(payment.amount_kes)}</p><p className="text-xs text-slate-500">{payment.mpesa_receipt} · {new Date(payment.paid_at).toLocaleDateString()}</p></div>
+                      <div><p className="font-semibold text-slate-800">{payment.fee_type === 'onboarding' ? 'Onboarding' : 'Monthly subscription'} · {formatKes(payment.amount_kes)}</p><p className="text-xs text-slate-500">{MANUAL_PAYMENT_METHODS[payment.payment_method]} · {payment.payment_reference || payment.mpesa_receipt || 'Cash received'} · {new Date(payment.paid_at).toLocaleDateString()}</p>{payment.note && <p className="mt-1 break-words text-xs text-slate-500">{payment.note}</p>}</div>
                     </div>
                   ))}
                 </div>
               </div>
             </section>
           </div>
+        )}
+
+        {manualPaymentBusiness && (
+          <ManualPaymentDialog business={manualPaymentBusiness} onboardingPaid={hasPaidOnboardingFee(manualPaymentBusiness)} onClose={() => setManualPaymentBusiness(null)} onRecorded={amount => {
+            setSuccess(`${formatKes(amount)} payment recorded for ${manualPaymentBusiness.name}.`);
+            setManualPaymentBusiness(null);
+            void loadBusinesses();
+          }} />
         )}
 
         {lipwaConnectionTarget && (

@@ -1,4 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { BUSINESS_PROFILES, CURRENCY, isBusinessType } from '../_shared/businessTypes.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -17,16 +18,6 @@ function slugify(value: string) {
   return value.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'business'
 }
-
-const defaultCategories = [
-  ['Beer', 'Beer, lager, stout, and ale'],
-  ['Wine', 'Red, white, rosé, and sparkling wine'],
-  ['Spirits', 'Whisky, gin, vodka, rum, and other spirits'],
-  ['Ready to Drink', 'Cider, premixes, and ready-to-drink beverages'],
-  ['Mixers', 'Soft drinks, tonic, soda, and cocktail mixers'],
-  ['Snacks', 'Snacks and bar accompaniments'],
-  ['Accessories', 'Glassware, openers, and related accessories'],
-]
 
 Deno.serve(async request => {
   if (request.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
@@ -61,6 +52,10 @@ Deno.serve(async request => {
   }
   const existingBusinessId = typeof body.business_id === 'string' ? body.business_id : ''
   const businessName = typeof body.business_name === 'string' ? body.business_name.trim() : ''
+  const businessType = body.business_type
+  if (!existingBusinessId && !isBusinessType(businessType)) {
+    return respond(400, { error: 'Choose a valid business type.' })
+  }
   const managerName = typeof body.manager_name === 'string' ? body.manager_name.trim() : ''
   const username = typeof body.username === 'string' ? body.username.trim() : ''
   const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
@@ -100,7 +95,7 @@ Deno.serve(async request => {
     const slug = `${slugify(businessName)}-${crypto.randomUUID().slice(0, 8)}`
     const { data: business, error: businessError } = await admin
       .from('businesses')
-      .insert({ name: businessName, slug, status: 'active', billing_exempt: false })
+      .insert({ name: businessName, business_type: businessType, slug, status: 'active', billing_exempt: false })
       .select('id, name, status')
       .single()
     if (businessError || !business) return respond(500, { error: 'Could not create the business.' })
@@ -110,7 +105,7 @@ Deno.serve(async request => {
     const { error: settingsError } = await admin.from('app_settings').insert({
       business_id: businessId,
       store_name: businessName,
-      currency: 'KES',
+      currency: CURRENCY,
       tax_rate: 0,
       interface_mode: 'touch',
       theme: 'light',
@@ -119,10 +114,10 @@ Deno.serve(async request => {
     })
     const { error: categoriesError } = settingsError
       ? { error: null }
-      : await admin.from('categories').insert(defaultCategories.map(([name, description]) => ({
+      : await admin.from('categories').insert(BUSINESS_PROFILES[businessType as keyof typeof BUSINESS_PROFILES].categories.map(name => ({
         business_id: businessId,
         name,
-        description,
+        description: name,
       })))
     if (settingsError || categoriesError) {
       await admin.from('app_settings').delete().eq('business_id', businessId)

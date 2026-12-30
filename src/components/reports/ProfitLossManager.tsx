@@ -5,16 +5,14 @@ import { useApp } from '../../context/SupabaseAppContext';
 import { cashierShiftsService } from '../../lib/services';
 import { CashierShift, Sale } from '../../types';
 import { exportTableAsPdf } from '../../lib/pdfExport';
+import { calculateSaleCost } from '../../lib/posMetrics';
 
 function storeDateInput(date: Date) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Nairobi' }).format(date);
 }
 
 function shiftCost(sale: Sale) {
-  return sale.items.reduce((sum, item) => {
-    const quantity = item.product.isWeightBased ? (item.weight || item.quantity) : item.quantity;
-    return sum + (item.product.cost || 0) * quantity;
-  }, 0);
+  return calculateSaleCost(sale.items, sale.freeGifts);
 }
 
 function money(amount: number, currency: string) {

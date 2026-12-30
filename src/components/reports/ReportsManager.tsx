@@ -1,10 +1,10 @@
 import { useEffect, useState, useMemo } from 'react';
 import { XAxis, YAxis, CartesianGrid, Tooltip, Legend, PieChart, Pie, Cell, LineChart, Line, ResponsiveContainer } from 'recharts';
-import { DollarSign, ShoppingCart, Users, TrendingUp, Download, BarChart3 } from 'lucide-react';
+import { Banknote, ShoppingCart, Users, TrendingUp, Download, BarChart3 } from 'lucide-react';
 import { useApp } from '../../context/SupabaseAppContext';
 import { useAuth } from '../../context/AuthContext';
 import { cashierShiftsService } from '../../lib/services';
-import { calculateGrossProfit, suggestedReorderQuantity } from '../../lib/posMetrics';
+import { calculateGrossProfit, calculateSaleCost, suggestedReorderQuantity } from '../../lib/posMetrics';
 import { exportTableAsPdf } from '../../lib/pdfExport';
 import { CashierShift } from '../../types';
 import { format, subDays, startOfDay, endOfDay, differenceInCalendarDays } from 'date-fns';
@@ -120,10 +120,7 @@ export function ReportsManager() {
   const averageTransaction = totalTransactions > 0 ? totalRevenue / totalTransactions : 0;
   const totalDiscounts = filteredSales.reduce((sum, sale) => sum + sale.discountAmount, 0);
   const netSalesBeforeTax = filteredSales.reduce((sum, sale) => sum + sale.subtotal - sale.discountAmount, 0);
-  const costOfGoods = filteredSales.reduce((sum, sale) => sum + sale.items.reduce((itemSum, item) => {
-    const quantity = item.product.isWeightBased ? (item.weight || item.quantity) : item.quantity;
-    return itemSum + (item.product.cost || 0) * quantity;
-  }, 0), 0);
+  const costOfGoods = filteredSales.reduce((sum, sale) => sum + calculateSaleCost(sale.items, sale.freeGifts), 0);
   const { grossProfit, grossMargin } = calculateGrossProfit(netSalesBeforeTax, costOfGoods);
   const lowStockProducts = state.products.filter(product => product.trackInventory !== false && product.stock <= product.minStock);
   const cashCollected = filteredSales.filter(sale => sale.paymentMethod === 'cash').reduce((sum, sale) => sum + sale.total, 0);
@@ -136,10 +133,7 @@ export function ReportsManager() {
       cashier.sales += sale.total;
       cashier.transactions += 1;
       cashier.items += sale.items.reduce((sum, item) => sum + item.quantity, 0);
-      cashier.profit += sale.subtotal - sale.discountAmount - sale.items.reduce((sum, item) => {
-        const quantity = item.product.isWeightBased ? (item.weight || item.quantity) : item.quantity;
-        return sum + (item.product.cost || 0) * quantity;
-      }, 0);
+      cashier.profit += sale.subtotal - sale.discountAmount - calculateSaleCost(sale.items, sale.freeGifts);
       cashiers.set(sale.cashier, cashier);
     });
     return [...cashiers.values()].sort((a, b) => b.sales - a.sales);
@@ -432,7 +426,7 @@ export function ReportsManager() {
                 <p className="text-xl lg:text-2xl font-bold">{state.settings.currency} {totalRevenue.toFixed(2)}</p>
               </div>
               <div className="bg-white/20 p-3 rounded-2xl">
-                <DollarSign className="h-6 w-6 lg:h-8 lg:w-8" />
+                <Banknote className="h-6 w-6 lg:h-8 lg:w-8" />
               </div>
             </div>
           </div>
@@ -508,7 +502,7 @@ export function ReportsManager() {
                 <p className="text-xl lg:text-2xl font-bold">{state.settings.currency} {(customerData.reduce((sum, c) => sum + c.totalSpent, 0) / Math.max(customerData.filter(c => c.totalTransactions > 0).length, 1)).toFixed(2)}</p>
               </div>
               <div className="bg-white/20 p-3 rounded-2xl">
-                <DollarSign className="h-6 w-6 lg:h-8 lg:w-8" />
+                <Banknote className="h-6 w-6 lg:h-8 lg:w-8" />
               </div>
             </div>
           </div>
@@ -561,7 +555,7 @@ export function ReportsManager() {
                 <p className="text-xl lg:text-2xl font-bold">{state.settings.currency} {inventoryData.reduce((sum, item) => sum + item.stockValue, 0).toFixed(2)}</p>
               </div>
               <div className="bg-white/20 p-3 rounded-2xl">
-                <DollarSign className="h-6 w-6 lg:h-8 lg:w-8" />
+                <Banknote className="h-6 w-6 lg:h-8 lg:w-8" />
               </div>
             </div>
           </div>
@@ -810,7 +804,7 @@ export function ReportsManager() {
           {/* Category Stock Value */}
           <div className="card p-6">
             <h3 className="text-lg font-bold text-gray-900 mb-6 flex items-center">
-              <DollarSign className="h-5 w-5 mr-2 text-green-600" />
+              <Banknote className="h-5 w-5 mr-2 text-green-600" />
               Stock Value by Category
             </h3>
             <ResponsiveContainer width="100%" height={300}>

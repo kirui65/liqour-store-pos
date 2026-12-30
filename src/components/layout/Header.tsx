@@ -1,13 +1,14 @@
 import { useState } from 'react';
 import { 
   User, Settings, LogOut, LogIn, ShoppingCart, Monitor, Smartphone, Menu, X, Percent,
-  Receipt, Package, Users, BarChart3, Wine, Clock3, Truck, ClipboardCheck, FileText, Store, AlertTriangle
+  Receipt, Package, Users, BarChart3, Clock3, Truck, ClipboardCheck, FileText, Store, AlertTriangle
 } from 'lucide-react';
 import { useApp } from '../../context/SupabaseAppContext';
 import { useAuth } from '../../context/AuthContext';
 import { swalConfig } from '../../lib/sweetAlert';
 import { salesTabsService } from '../../lib/services';
 import { CashierPinModal } from '../auth/CashierPinModal';
+import { getBusinessProfile, getSaleLabel } from '../../lib/businessTypes';
 
 interface HeaderProps {
   currentView: string;
@@ -16,6 +17,7 @@ interface HeaderProps {
 
 export function Header({ currentView, onViewChange }: HeaderProps) {
   const { state, dispatch } = useApp();
+  const saleLabel = getSaleLabel(state.settings.businessType);
   const { signOut, profile, user } = useAuth();
   const [showMobileMenu, setShowMobileMenu] = useState(false);
   const [showCashierPin, setShowCashierPin] = useState(false);
@@ -39,9 +41,9 @@ export function Header({ currentView, onViewChange }: HeaderProps) {
     if (!user) throw new Error('The signed-in account is not ready to save this order.');
 
     let tableNumber = 1;
-    while (state.salesTabs.some(tab => tab.name.trim().toLowerCase() === `table ${tableNumber}`)) tableNumber += 1;
+    while (state.salesTabs.some(tab => tab.name.trim().toLowerCase() === `${saleLabel.toLowerCase()} ${tableNumber}`)) tableNumber += 1;
     const newTab = await salesTabsService.create(user.id, {
-      name: `Table ${tableNumber}`,
+      name: `${saleLabel} ${tableNumber}`,
       cart: state.cart,
       selectedCustomer: state.selectedCustomer,
     });
@@ -82,7 +84,7 @@ export function Header({ currentView, onViewChange }: HeaderProps) {
     const currentCashier = state.currentUser?.name || 'the current cashier';
     const result = await swalConfig.confirm(
       'Switch cashier',
-      `Save the open table bill, then authenticate the next cashier with their personal PIN. ${currentCashier}'s account will be replaced.`,
+      `Save the open ${saleLabel.toLowerCase()} bill, then authenticate the next cashier with their personal PIN. ${currentCashier}'s account will be replaced.`,
       'Switch cashier'
     );
     if (!result.isConfirmed) return;
@@ -92,7 +94,7 @@ export function Header({ currentView, onViewChange }: HeaderProps) {
       setShowCashierPin(true);
     } catch (error) {
       console.error('Error switching cashier:', error);
-      swalConfig.error('Could not save the open table. Please retry the cashier switch.');
+      swalConfig.error(`Could not save the open ${saleLabel.toLowerCase()}. Please retry the cashier switch.`);
     }
   };
 
@@ -173,14 +175,14 @@ export function Header({ currentView, onViewChange }: HeaderProps) {
                 />
               ) : (
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl shadow-sm lg:h-10 lg:w-10" style={{ background: 'linear-gradient(135deg, var(--brand-wine), var(--brand-wine-dark))' }}>
-                  <Wine className="h-4 w-4 lg:h-5 lg:w-5 text-white" />
+                  <Store className="h-4 w-4 lg:h-5 lg:w-5 text-white" />
                 </div>
               )}
               <div className="hidden min-w-0 sm:block">
                 <h1 className="max-w-52 truncate text-base font-bold tracking-tight text-gray-950 sm:max-w-64 sm:text-lg lg:max-w-80 lg:text-xl">
                   {state.settings.storeName}
                 </h1>
-                <p className="hidden text-xs text-gray-500 lg:block">Liquor store operations</p>
+                <p className="hidden text-xs text-gray-500 lg:block">Jay POS Ltd · {getBusinessProfile(state.settings.businessType).label}</p>
               </div>
             </div>
           </div>

@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useMemo } from 'react';
 import { Search, Plus, Package, Scale, X, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Product } from '../../types';
 import { useApp } from '../../context/SupabaseAppContext';
+import { getBusinessProfile } from '../../lib/businessTypes';
 
 interface ProductGridProps {
   onAddToCart: (product: Product, weight?: number) => void;
@@ -9,6 +10,7 @@ interface ProductGridProps {
 
 export function ProductGrid({ onAddToCart }: ProductGridProps) {
   const { state } = useApp();
+  const businessProfile = getBusinessProfile(state.settings.businessType);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [showWeightModal, setShowWeightModal] = useState<Product | null>(null);
@@ -83,16 +85,20 @@ export function ProductGrid({ onAddToCart }: ProductGridProps) {
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-white">
         {/* Search and Filter Bar */}
         <div className="p-4 lg:p-6 border-b border-gray-100 bg-white">
+          <div className="mb-4">
+            <p className="text-sm font-semibold text-gray-900">{businessProfile.label}</p>
+            <p className="mt-1 text-xs text-gray-500">{businessProfile.description}</p>
+          </div>
           <div className="flex flex-col lg:flex-row gap-4">
             <div className="relative flex-1">
               <Search className="absolute left-4 top-1/2 transform -translate-y-1/2 text-gray-400 h-5 w-5" />
               <input
                 type="text"
-                placeholder="Search products by name, SKU, or barcode..."
+                placeholder={businessProfile.searchPlaceholder}
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 className={`input pl-12 ${isTouchMode ? 'h-14 text-lg' : 'h-12'}`}
-                aria-label="Search products by name, SKU, or barcode"
+                aria-label={businessProfile.searchPlaceholder}
               />
             </div>
             
@@ -304,7 +310,7 @@ function ProductCard({ product, onAddToCart, isTouchMode, currency }: ProductCar
             </div>
           )}
 
-          {product.ageRestricted !== false && (
+          {product.ageRestricted === true && (
             <div className="absolute top-2 right-2 rounded-full bg-rose-900/90 px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-white">
               ID check
             </div>

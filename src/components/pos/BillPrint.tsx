@@ -1,6 +1,7 @@
 import { format } from 'date-fns';
 import { CartItem } from '../../types';
 import { useApp } from '../../context/SupabaseAppContext';
+import { getSaleLabel } from '../../lib/businessTypes';
 
 interface BillPrintProps {
   tableName: string;
@@ -53,7 +54,7 @@ export function BillPrint({
 
           <div className="mb-3 border-y border-gray-400 py-2 text-xs">
             <div className="flex justify-between gap-2"><span>Bill #</span><span className="text-right font-semibold">{billNumber}</span></div>
-            <div className="mt-1 flex justify-between gap-2"><span>Table</span><span className="text-right font-semibold">{tableName}</span></div>
+            <div className="mt-1 flex justify-between gap-2"><span>{getSaleLabel(state.settings.businessType)}</span><span className="text-right font-semibold">{tableName}</span></div>
             <div className="mt-1 flex justify-between gap-2"><span>Date</span><span className="text-right">{format(new Date(), 'MMM dd, yyyy HH:mm')}</span></div>
             <div className="mt-1 flex justify-between gap-2"><span>Cashier</span><span className="text-right">{cashierName}</span></div>
             {customerName && <div className="mt-1 flex justify-between gap-2"><span>Customer</span><span className="text-right">{customerName}</span></div>}

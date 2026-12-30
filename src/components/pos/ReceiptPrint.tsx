@@ -3,6 +3,7 @@ import { useApp } from '../../context/SupabaseAppContext';
 import { useAuth } from '../../context/AuthContext';
 import { format } from 'date-fns';
 import { formatPaymentMethod } from '../../lib/paymentMethods';
+import { getSaleLabel } from '../../lib/businessTypes';
 
 interface ReceiptPrintProps {
   sale: Sale;
@@ -76,7 +77,7 @@ export function ReceiptPrint({ sale, onClose, isReprint = false }: ReceiptPrintP
             </div>
             {sale.tableName && (
               <div className="mb-1 flex justify-between gap-2 text-xs">
-                <span>Table:</span>
+                <span>{getSaleLabel(state.settings.businessType)}:</span>
                 <span className="text-right font-semibold">{sale.tableName}</span>
               </div>
             )}

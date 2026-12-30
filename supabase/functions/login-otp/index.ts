@@ -57,11 +57,11 @@ async function sendResendEmail(apiKey: string, fromEmail: string, to: string, na
       method: 'POST',
       headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        from: `Liquor Store POS <${fromEmail}>`,
+        from: `Jay POS Ltd <${fromEmail}>`,
         to: [to],
-        subject: 'Your Liquor Store POS verification code',
-        html: `<div style="font-family:Arial,sans-serif;color:#172033;line-height:1.6;max-width:560px;margin:0 auto;padding:28px 20px"><h1 style="font-size:22px">Your verification code</h1><p>Hello ${safeName},</p><p>Enter this one-time code to finish signing in to Liquor Store POS:</p><p style="margin:24px 0;padding:16px;text-align:center;background:#f8fafc;border-radius:12px;font-size:30px;font-weight:700;letter-spacing:0.25em;color:#572534">${escapedCode}</p><p>This code expires in 10 minutes and can only be used once. If you did not request it, you can ignore this email.</p></div>`,
-        text: `Hello ${name},\n\nYour Liquor Store POS verification code is: ${code}\n\nThis code expires in 10 minutes and can only be used once. If you did not request it, you can ignore this email.`,
+        subject: 'Your Jay POS Ltd verification code',
+        html: `<div style="font-family:Arial,sans-serif;color:#172033;line-height:1.6;max-width:560px;margin:0 auto;padding:28px 20px"><h1 style="font-size:22px">Your verification code</h1><p>Hello ${safeName},</p><p>Enter this one-time code to finish signing in to Jay POS Ltd:</p><p style="margin:24px 0;padding:16px;text-align:center;background:#f8fafc;border-radius:12px;font-size:30px;font-weight:700;letter-spacing:0.25em;color:#572534">${escapedCode}</p><p>This code expires in 10 minutes and can only be used once. If you did not request it, you can ignore this email.</p></div>`,
+        text: `Hello ${name},\n\nYour Jay POS Ltd verification code is: ${code}\n\nThis code expires in 10 minutes and can only be used once. If you did not request it, you can ignore this email.`,
       }),
     })
     return response.ok

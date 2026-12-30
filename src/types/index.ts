@@ -1,3 +1,5 @@
+import type { BusinessType } from '../lib/businessTypes';
+
 export interface Product {
   id: string;
   name: string;
@@ -331,6 +333,7 @@ export interface User {
 }
 
 export interface AppSettings {
+  businessType: BusinessType;
   storeName: string;
   storeAddress: string;
   storePhone: string;

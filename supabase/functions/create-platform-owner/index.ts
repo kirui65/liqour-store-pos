@@ -29,7 +29,7 @@ async function sendResendEmail(apiKey: string, fromEmail: string, to: string, su
         Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ from: `Liquor Store POS <${fromEmail}>`, to: [to], subject, html, text }),
+      body: JSON.stringify({ from: `Jay POS Ltd <${fromEmail}>`, to: [to], subject, html, text }),
     })
     return response.ok
   } catch {
@@ -95,9 +95,9 @@ Deno.serve(async request => {
       resendApiKey,
       resendFromEmail,
       targetOwner.email,
-      'Reset your Liquor Store POS password',
+      'Reset your Jay POS Ltd password',
       `<div style="font-family:Arial,sans-serif;color:#172033;line-height:1.6;max-width:560px;margin:0 auto;padding:28px 20px"><h1 style="font-size:22px">Reset your password</h1><p>Hello ${escapedName},</p><p>Use this secure link to set a new password for your platform owner account.</p><p style="margin:28px 0"><a href="${escapedLink}" style="display:inline-block;background:#572534;color:#fff;text-decoration:none;padding:12px 20px;border-radius:10px;font-weight:700">Reset my password</a></p><p style="font-size:13px;color:#64748b">If you did not request this link, you can ignore this email.</p></div>`,
-      `Hello ${targetOwner.name},\n\nUse this secure link to reset your Liquor Store POS platform owner password: ${recovery.properties.action_link}\n\nIf you did not request this link, you can ignore this email.`,
+      `Hello ${targetOwner.name},\n\nUse this secure link to reset your Jay POS Ltd platform owner password: ${recovery.properties.action_link}\n\nIf you did not request this link, you can ignore this email.`,
     )
     return sent ? genericResponse : respond(502, { error: 'Could not send the password reset email. Try again shortly.' })
   }
