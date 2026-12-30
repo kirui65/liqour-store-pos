@@ -188,6 +188,10 @@ Deploy all Edge Functions, configure the email and payment secrets, and build th
 
 Deploy this repository as a Render Static Site in the **Jay Pos Ltd** project and **Production** environment. The database, authentication, and Edge Functions run on the existing Supabase project.
 
+Live website: https://jay-pos-ltd.onrender.com
+
+Render project: `prj-dcqe73nb9u1s73cgbvf0`. Static site: `srv-dcqe80lg1s2s73837keg`.
+
 - Branch: `main`
 - Build command: `npm ci --include=dev && npm run build`
 - Publish directory: `dist`
