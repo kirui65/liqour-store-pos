@@ -75,19 +75,33 @@ export function SalesTabManager() {
   };
 
   const closeTab = async (tabId: string) => {
-    if (state.salesTabs.length > 1) {
-      const tab = state.salesTabs.find(entry => entry.id === tabId);
-      if (tab?.cart.length) {
+    if (state.salesTabs.length <= 1 || tabActionInFlight.current) return;
+    const tab = state.salesTabs.find(entry => entry.id === tabId);
+    if (!tab) return;
+
+    if (tab.cart.length > 0) {
+      if (!isPrivileged) {
         swalConfig.warning(`${tab.name} still has an unpaid bill. Complete payment or remove its items before closing the ${saleLabel.toLowerCase()}.`);
         return;
       }
-      try {
-        await salesTabsService.delete(tabId);
-        dispatch({ type: 'REMOVE_SALES_TAB', payload: tabId });
-      } catch (error) {
-        console.error('Error closing tab:', error);
-        swalConfig.error(`Could not close this ${saleLabel.toLowerCase()}. Please try again.`);
-      }
+      const itemCount = getItemCount(tab);
+      const confirmation = await swalConfig.confirm(
+        `Delete unpaid ${saleLabel.toLowerCase()}?`,
+        `${tab.name} has ${itemCount} unpaid ${itemCount === 1 ? 'item' : 'items'}. Deleting it will discard this open bill without recording a sale or deducting stock.`,
+        `Delete ${saleLabel.toLowerCase()}`
+      );
+      if (!confirmation.isConfirmed) return;
+    }
+
+    tabActionInFlight.current = true;
+    try {
+      await salesTabsService.delete(tabId);
+      dispatch({ type: 'REMOVE_SALES_TAB', payload: tabId });
+    } catch (error) {
+      console.error('Error closing tab:', error);
+      swalConfig.error(`Could not close this ${saleLabel.toLowerCase()}. Please try again.`);
+    } finally {
+      tabActionInFlight.current = false;
     }
   };
 
