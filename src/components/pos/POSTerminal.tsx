@@ -17,6 +17,7 @@ export function POSTerminal() {
   const { state, dispatch } = useApp();
   const saleLabel = getSaleLabel(state.settings.businessType);
   const { user, profile } = useAuth();
+  const requiresCashierPin = profile?.role === 'cashier';
   const [showCheckout, setShowCheckout] = useState(false);
   const [showMobileCart, setShowMobileCart] = useState(false);
   const [showBill, setShowBill] = useState(false);
@@ -90,7 +91,7 @@ export function POSTerminal() {
 
   const addToCart = (product: Product, weight?: number) => {
     if (!user || !profile || profile.id !== user.id) return;
-    if (orderReadyCashierId !== user.id) {
+    if (requiresCashierPin && orderReadyCashierId !== user.id) {
       setPendingProduct({ product, weight });
       setShowOrderCashierPin(true);
       return;
@@ -156,12 +157,14 @@ export function POSTerminal() {
   const saveTableOrder = async () => {
     if (state.cart.length === 0 || !user) return;
 
-    const confirmation = await swalConfig.confirm(
-      'Confirm cashier',
-      `This ${saleLabel.toLowerCase()} order will stay open for ${activeTable?.name || 'this sale'}. New items are attributed to ${cashierName}. If another cashier is using this device, cancel and switch cashier from the header first.`,
-      `Save ${saleLabel.toLowerCase()} order`
-    );
-    if (!confirmation.isConfirmed) return;
+    if (requiresCashierPin) {
+      const confirmation = await swalConfig.confirm(
+        'Confirm cashier',
+        `This ${saleLabel.toLowerCase()} order will stay open for ${activeTable?.name || 'this sale'}. New items are attributed to ${cashierName}. If another cashier is using this device, cancel and switch cashier from the header first.`,
+        `Save ${saleLabel.toLowerCase()} order`
+      );
+      if (!confirmation.isConfirmed) return;
+    }
 
     try {
       if (!state.activeSalesTab) throw new Error(`Choose a ${saleLabel.toLowerCase()} before saving this order.`);
@@ -178,8 +181,8 @@ export function POSTerminal() {
   };
 
   const printCustomerBill = () => {
-    if (!user || state.cart.length === 0) return;
-    if (orderReadyCashierId === user.id) {
+    if (!user || !profile || profile.id !== user.id || state.cart.length === 0) return;
+    if (!requiresCashierPin || orderReadyCashierId === user.id) {
       setBillNumber(current => current || `BILL-${Date.now()}`);
       setShowBill(true);
       return;
@@ -242,7 +245,7 @@ export function POSTerminal() {
           />
         )}
 
-        {showOrderCashierPin && (
+        {requiresCashierPin && showOrderCashierPin && (
           <CashierPinModal
             title="Confirm cashier before ordering"
             description={`Authenticate before adding items to ${activeTable?.name || saleLabel.toLowerCase()}.`}
@@ -255,7 +258,7 @@ export function POSTerminal() {
           />
         )}
 
-        {showBillCashierPin && (
+        {requiresCashierPin && showBillCashierPin && (
           <CashierPinModal
             title="Confirm cashier before printing"
             description={`Authenticate the cashier giving the bill for ${activeTable?.name || saleLabel.toLowerCase()}.`}

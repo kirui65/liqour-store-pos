@@ -1,0 +1,170 @@
+import { isValidElement } from 'react';
+import type { ComponentProps, ReactElement, ReactNode } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CartItem, Product, User } from '../../types';
+import { POSTerminal } from './POSTerminal';
+import { CheckoutModal } from './CheckoutModal';
+import { ProductGrid } from './ProductGrid';
+import { Cart } from './Cart';
+import { BillPrint } from './BillPrint';
+import { CashierPinModal } from '../auth/CashierPinModal';
+
+const fixture = vi.hoisted(() => ({
+  hooks: [] as unknown[], index: 0,
+  user: { id: 'signed-in-user' } as { id: string } | null,
+  profile: { id: 'signed-in-user', name: 'Signed-in staff', role: 'admin' } as Pick<User, 'id' | 'name' | 'role'> | null,
+  cart: [] as CartItem[],
+  dispatch: vi.fn(), confirm: vi.fn(), warning: vi.fn(), updateTab: vi.fn(), getShift: vi.fn(), createSale: vi.fn(),
+}));
+
+// Keep hook state between explicit renders to exercise actual event handlers.
+// Effects and network boundaries are stubbed; these tests make no live sales.
+vi.mock('react', async importOriginal => ({
+  ...await importOriginal<typeof import('react')>(),
+  useEffect: vi.fn(),
+  useCallback: (callback: unknown) => callback,
+  useState: (initial: unknown) => {
+    const index = fixture.index++;
+    if (!(index in fixture.hooks)) fixture.hooks[index] = initial;
+    return [fixture.hooks[index], (next: unknown) => {
+      fixture.hooks[index] = typeof next === 'function' ? next(fixture.hooks[index]) : next;
+    }];
+  },
+}));
+vi.mock('../../context/AuthContext', () => ({ useAuth: () => ({ user: fixture.user, profile: fixture.profile }) }));
+vi.mock('../../context/SupabaseAppContext', () => ({
+  useApp: () => ({
+    state: {
+      cart: fixture.cart, settings: { businessType: 'retail', taxRate: 0, currency: 'KSh', interfaceMode: 'touch' },
+      salesTabs: [{ id: 'sale-tab', name: 'Sale 1' }], activeSalesTab: 'sale-tab',
+      users: [], currentUser: fixture.profile, selectedCustomer: null, products: [], discounts: [],
+    }, dispatch: fixture.dispatch,
+  }),
+  useInvoiceGeneration: () => async () => 'INV-1001', checkDiscountEligibility: vi.fn(),
+}));
+vi.mock('../../lib/services', () => ({
+  cashierShiftsService: { getActive: fixture.getShift }, salesTabsService: { update: fixture.updateTab },
+  salesService: { create: fixture.createSale },
+  customersService: { getAll: async () => [] }, productsService: { getAll: async () => [] },
+}));
+vi.mock('../../lib/sweetAlert', () => ({ swalConfig: { confirm: fixture.confirm, warning: fixture.warning, error: vi.fn(), success: vi.fn() } }));
+vi.mock('../../lib/paymentSound', () => ({ preparePaymentSound: () => vi.fn() }));
+vi.mock('../../lib/supabase', () => ({ supabase: { functions: { invoke: vi.fn() } } }));
+vi.mock('./ProductGrid', () => ({ ProductGrid: () => null }));
+vi.mock('./Cart', () => ({ Cart: () => null }));
+vi.mock('./SalesTabManager', () => ({ SalesTabManager: () => null }));
+vi.mock('./BillPrint', () => ({ BillPrint: () => null }));
+vi.mock('./ReceiptPrint', () => ({ ReceiptPrint: () => null }));
+
+const product: Product = {
+  id: 'lemonade', name: 'Lemonade', sku: 'LM1', price: 50, cost: 20, stock: 50, minStock: 1,
+  category: 'Beverages', description: '', taxable: false, active: true, createdAt: new Date(), updatedAt: new Date(),
+};
+
+function elements(node: ReactNode): ReactElement<Record<string, unknown>>[] {
+  if (Array.isArray(node)) return node.flatMap(elements);
+  if (!isValidElement<{ children?: ReactNode }>(node)) return [];
+  return [node as ReactElement<Record<string, unknown>>, ...elements(node.props.children)];
+}
+function renderTerminal() { fixture.index = 0; return POSTerminal(); }
+function renderCheckout() {
+  fixture.index = 0;
+  return CheckoutModal({ isOpen: true, onClose: vi.fn(), onComplete: vi.fn() });
+}
+function terminalPart<T>(tree: ReactNode, type: unknown) {
+  const element = elements(tree).find(element => element.type === type);
+  expect(element).toBeDefined();
+  return element as ReactElement<T>;
+}
+function text(node: ReactNode): string {
+  if (Array.isArray(node)) return node.map(text).join('');
+  if (isValidElement<{ children?: ReactNode }>(node)) return text(node.props.children);
+  return typeof node === 'string' || typeof node === 'number' ? String(node) : '';
+}
+function button(tree: ReactNode, label: string) {
+  const element = elements(tree).find(element => element.type === 'button' && text(element.props.children as ReactNode) === label);
+  expect(element).toBeDefined();
+  return element as ReactElement<{ onClick: () => void | Promise<void>; disabled: boolean }>;
+}
+function hasPin(tree: ReactNode) { return elements(tree).some(element => element.type === CashierPinModal); }
+
+describe('cashier-only automatic confirmations', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    fixture.hooks = []; fixture.index = 0;
+    fixture.user = { id: 'signed-in-user' };
+    fixture.profile = { id: 'signed-in-user', name: 'Signed-in staff', role: 'admin' };
+    fixture.cart = [{ product, quantity: 1, discount: 0, discountType: 'fixed', subtotal: 50 }];
+    fixture.confirm.mockResolvedValue({ isConfirmed: true });
+    fixture.getShift.mockResolvedValue({ id: 'staff-shift' });
+    fixture.createSale.mockImplementation(async sale => sale);
+  });
+
+  it.each(['admin', 'manager'] as const)('lets a signed-in %s add products and print bills directly', role => {
+    fixture.profile!.role = role;
+    const terminal = renderTerminal();
+    terminalPart<ComponentProps<typeof ProductGrid>>(terminal, ProductGrid).props.onAddToCart(product);
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: 'ADD_TO_CART', payload: expect.objectContaining({
+      product, cashierId: 'signed-in-user', cashierName: 'Signed-in staff',
+    }) });
+    terminalPart<ComponentProps<typeof Cart>>(terminal, Cart).props.onPrintBill();
+    const updated = renderTerminal();
+    expect(hasPin(updated)).toBe(false);
+    expect(terminalPart<ComponentProps<typeof BillPrint>>(updated, BillPrint).props.cashierName).toBe('Signed-in staff');
+  });
+
+  it('continues to require a cashier PIN before ordering', () => {
+    fixture.profile!.role = 'cashier';
+    terminalPart<ComponentProps<typeof ProductGrid>>(renderTerminal(), ProductGrid).props.onAddToCart(product);
+    expect(fixture.dispatch).not.toHaveBeenCalled();
+    const pin = terminalPart<ComponentProps<typeof CashierPinModal>>(renderTerminal(), CashierPinModal);
+    expect(pin.props.title).toBe('Confirm cashier before ordering');
+    pin.props.onClose();
+    expect(hasPin(renderTerminal())).toBe(false);
+  });
+
+  it('continues to require a cashier PIN before printing an unconfirmed bill', () => {
+    fixture.profile!.role = 'cashier';
+    terminalPart<ComponentProps<typeof Cart>>(renderTerminal(), Cart).props.onPrintBill();
+    expect(terminalPart<ComponentProps<typeof CashierPinModal>>(renderTerminal(), CashierPinModal).props.title).toBe('Confirm cashier before printing');
+  });
+
+  it.each(['admin', 'manager'] as const)('lets a %s save an order without a cashier confirmation', async role => {
+    fixture.profile!.role = role;
+    await terminalPart<ComponentProps<typeof Cart>>(renderTerminal(), Cart).props.onSaveOrder();
+    expect(fixture.confirm).not.toHaveBeenCalled();
+    expect(fixture.updateTab).toHaveBeenCalledWith('sale-tab', { cart: fixture.cart, selectedCustomer: null });
+  });
+
+  it('preserves the cashier save confirmation and respects cancellation', async () => {
+    fixture.profile!.role = 'cashier';
+    fixture.confirm.mockResolvedValue({ isConfirmed: false });
+    await terminalPart<ComponentProps<typeof Cart>>(renderTerminal(), Cart).props.onSaveOrder();
+    expect(fixture.confirm).toHaveBeenCalledOnce();
+    expect(fixture.updateTab).not.toHaveBeenCalled();
+  });
+
+  it.each(['admin', 'manager', 'cashier'] as const)('uses the %s role when deciding whether payment needs a PIN', async role => {
+    fixture.profile!.role = role;
+    button(renderCheckout(), 'Confirm order & continue to payment').props.onClick();
+    button(renderCheckout(), 'Bank').props.onClick();
+    const payment = button(renderCheckout(), role === 'cashier' ? 'Confirm cashier PIN' : 'Complete payment');
+    expect(payment.props.disabled).toBe(false);
+    await payment.props.onClick();
+    expect(hasPin(renderCheckout())).toBe(role === 'cashier');
+    if (role === 'cashier') {
+      expect(fixture.createSale).not.toHaveBeenCalled();
+      expect(fixture.getShift).not.toHaveBeenCalled();
+    } else {
+      expect(fixture.getShift).toHaveBeenCalledWith('signed-in-user');
+      expect(fixture.createSale).toHaveBeenCalledWith(expect.objectContaining({ cashierId: 'signed-in-user', cashier: 'Signed-in staff' }));
+    }
+  });
+
+  it('does not add products while the signed-in profile is still switching', () => {
+    fixture.profile!.id = 'previous-user';
+    terminalPart<ComponentProps<typeof ProductGrid>>(renderTerminal(), ProductGrid).props.onAddToCart(product);
+    expect(fixture.dispatch).not.toHaveBeenCalled();
+    expect(hasPin(renderTerminal())).toBe(false);
+  });
+});

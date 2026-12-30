@@ -42,6 +42,7 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
     ? state.users.find(account => account.id === activeTabForDisplay.userId)?.name
     : undefined;
   const isPrivilegedUser = profile?.role === 'admin' || profile?.role === 'manager';
+  const requiresCashierPin = profile?.role === 'cashier';
   const generateInvoice = useInvoiceGeneration();
   const [paymentMethod, setPaymentMethod] = useState<AcceptedPaymentMethod>('cash');
   const [mpesaPhone, setMpesaPhone] = useState('');
@@ -60,6 +61,7 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
   const [showDiscountAlert, setShowDiscountAlert] = useState(false);
   const [ageVerified, setAgeVerified] = useState(false);
   const [checkoutStep, setCheckoutStep] = useState<'review' | 'payment'>('review');
+  const needsCashierConfirmation = requiresCashierPin && cashierConfirmedId !== user?.id;
 
   // Calculate totals
   const subtotal = state.cart.reduce((sum, item) => {
@@ -260,7 +262,8 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
 
   const handlePayment = async () => {
     if (requiresAgeVerification && !ageVerified) return;
-    if (!user || cashierConfirmedId !== user.id) {
+    if (!user || !profile || profile.id !== user.id) return;
+    if (needsCashierConfirmation) {
       setShowCashierPin(true);
       return;
     }
@@ -802,7 +805,7 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
                 ) : (
                   <>
                     <Check className="h-4 w-4" />
-                    <span>{cashierConfirmedId !== user?.id
+                    <span>{needsCashierConfirmation
                       ? 'Confirm cashier PIN'
                       : paymentMethod === 'mpesa'
                         ? lipwaStatus === 'pending'
@@ -831,7 +834,7 @@ export function CheckoutModal({ isOpen, onClose, onComplete }: CheckoutModalProp
         />
       )}
 
-      {showCashierPin && (
+      {requiresCashierPin && showCashierPin && (
         <CashierPinModal
           title="Confirm cashier before payment"
           description={`Authenticate the cashier who is taking payment for ${state.salesTabs.find(tab => tab.id === state.activeSalesTab)?.name || 'this sale'}.`}
