@@ -59,6 +59,7 @@ try:
         run(psql + ["-f", str(migration)])
         print("PASS", migration.name, flush=True)
     run(psql + ["-f", str(project / "supabase" / "tests" / "billing_and_tenant_isolation.sql")], show_checks=True)
+    run(psql + ["-f", str(project / "supabase" / "tests" / "password_reset_otp.sql")], show_checks=True)
     run(psql + ["-f", str(project / "supabase" / "tests" / "live_manual_billing_smoke.sql")])
     print("PASS rollback-only live billing smoke script")
     print(f"PASS base schema, {len(migrations)} migrations, and database regression checks")

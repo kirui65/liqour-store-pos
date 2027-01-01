@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ArrowUpRight, Eye, EyeOff, Lock, Mail, Phone, Store, Users } from 'lucide-react';
 import { WhatsAppIcon } from '../icons/WhatsAppIcon';
 import { useAuth } from '../../context/AuthContext';
+import { PasswordResetPage } from './PasswordResetPage';
 
 type LoginMode = 'cashier' | 'admin';
 
@@ -18,13 +19,11 @@ export function LoginPage() {
     requestLoginOtp,
     verifyLoginOtp,
     cancelPendingLogin,
-    requestPlatformOwnerPasswordReset,
     loading,
   } = useAuth();
   const [mode, setMode] = useState<LoginMode>('cashier');
   const [otpSending, setOtpSending] = useState(false);
-  const [passwordResetSending, setPasswordResetSending] = useState(false);
-  const [passwordResetRequested, setPasswordResetRequested] = useState(false);
+  const [passwordResetOpen, setPasswordResetOpen] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [phone, setPhone] = useState('');
   const [pin, setPin] = useState('');
@@ -40,18 +39,6 @@ export function LoginPage() {
       // AuthContext shows a user-friendly error message.
     } finally {
       setOtpSending(false);
-    }
-  };
-
-  const requestPasswordReset = async () => {
-    setPasswordResetSending(true);
-    try {
-      await requestPlatformOwnerPasswordReset(email);
-      setPasswordResetRequested(true);
-    } catch {
-      // AuthContext shows a user-friendly error message.
-    } finally {
-      setPasswordResetSending(false);
     }
   };
 
@@ -74,6 +61,10 @@ export function LoginPage() {
     setEmailOtp('');
     setPassword('');
   };
+
+  if (passwordResetOpen) {
+    return <PasswordResetPage initialEmail={email} onBack={resetEmail => { setEmail(resetEmail); setPassword(''); setShowPassword(false); setPasswordResetOpen(false); }} />;
+  }
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-stone-50 via-amber-50 to-orange-50 flex items-center justify-center p-4">
@@ -121,7 +112,7 @@ export function LoginPage() {
                   <label htmlFor="admin-email" className="mb-2 block text-sm font-semibold text-gray-700">Account email</label>
                   <div className="relative">
                     <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
-                    <input id="admin-email" type="email" autoComplete="username" required readOnly={loginOtpRequired} value={email} onChange={event => { setEmail(event.target.value); setPasswordResetRequested(false); }} className={`input h-11 pl-10 ${loginOtpRequired ? 'bg-gray-100' : ''}`} placeholder="Enter your email" />
+                    <input id="admin-email" type="email" autoComplete="username" required readOnly={loginOtpRequired} value={email} onChange={event => setEmail(event.target.value)} className={`input h-11 pl-10 ${loginOtpRequired ? 'bg-gray-100' : ''}`} placeholder="Enter your email" />
                   </div>
                 </div>
                 {loginOtpRequired ? (
@@ -157,10 +148,9 @@ export function LoginPage() {
 
           {mode === 'admin' && !loginOtpRequired && (
             <div className="mt-3 text-right">
-              <button type="button" onClick={() => void requestPasswordReset()} disabled={passwordResetSending || !email.trim()} className="text-sm font-semibold text-amber-800 hover:text-amber-900 disabled:cursor-not-allowed disabled:opacity-50">
-                {passwordResetSending ? 'Sending reset email…' : 'Forgot password?'}
+              <button type="button" onClick={() => { setPassword(''); setPasswordResetOpen(true); }} disabled={loading || otpSending} className="text-sm font-semibold text-amber-800 hover:text-amber-900 disabled:cursor-not-allowed disabled:opacity-50">
+                Forgot password?
               </button>
-              {passwordResetRequested && <p role="status" className="mt-2 text-left text-xs leading-5 text-gray-500">If this is the root platform owner account, a password reset email will arrive shortly.</p>}
             </div>
           )}
 

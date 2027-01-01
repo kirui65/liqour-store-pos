@@ -184,6 +184,14 @@ Deploy all Edge Functions, configure the email and payment secrets, and build th
    npm run lint
    ```
 
+### Password recovery with email codes
+
+Admins, managers, and the platform owner can select **Forgot password?** on the admin sign-in tab. Enter the registered email, request a six-digit code, and enter that code together with the new password and its confirmation on the password reset page. After a successful reset, sign in with the new password and complete the usual email sign-in verification. Password reset emails contain a code, without a recovery link. Cashiers continue to use their administrator-managed phone and PIN.
+
+Codes expire after 10 minutes, are single-use, and lock after five incorrect attempts. Resending replaces the previous code. Delivery is limited to one request per minute and five per hour per email, independently of sign-in verification. The page gives the same request confirmation for unknown or ineligible accounts. Only active platform owners and active admin/manager memberships can reset passwords; email delivery is checked against the account's Supabase Auth email.
+
+For an existing deployment, apply `supabase/migrations/20270101000000_password_reset_otp.sql`, deploy the `password-reset` and `create-platform-owner` Edge Functions, and rebuild/deploy the frontend. The old owner-only recovery-link endpoint is retired. The new `password-reset` function must use `verify_jwt = false` from `supabase/config.toml` so signed-out users can recover their accounts. It uses the existing `RESEND_API_KEY` and `RESEND_FROM_EMAIL` secrets. No Supabase Auth email-template change is required.
+
 ### Render website deployment
 
 Deploy this repository as a Render Static Site in the **Jay Pos Ltd** project and **Production** environment. The database, authentication, and Edge Functions run on the existing Supabase project.
