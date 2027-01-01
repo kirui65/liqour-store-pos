@@ -340,6 +340,22 @@ describe('Bluetooth Low Energy scale connection', () => {
 });
 
 describe('Ethernet connector client', () => {
+  it('pairs only with the matching business/counter and sends its token in a header, never a URL', async () => {
+    const access = { approvedForSales: true, expiresAt: Date.now() + 30000, deadline: performance.now() + 30000, businessId: '22000000-0000-4000-8000-000000000001', counterId: '32000000-0000-4000-8000-000000000001', bridgeToken: 'A'.repeat(43) };
+    const data = { service: 'jay-pos-scale-bridge', connected: true, businessId: access.businessId, counterId: access.counterId, sessionId: 'paired-session', revision: 1, sequence: 1, frame: 'ST,GS,1kg', ageMs: 0 };
+    const fetch = vi.fn().mockImplementation(async () => new Response(JSON.stringify(data)));
+    vi.stubGlobal('fetch', fetch);
+    const connection = new ScaleConnection(true); connections.push(connection);
+    await connection.connect({ ...settings, transport: 'ethernet' }, false, access);
+    expect(fetch.mock.calls[0][0]).toBe('http://127.0.0.1:17860/status');
+    expect(fetch.mock.calls[0][1]).toMatchObject({ redirect: 'error', credentials: 'omit', headers: { Authorization: 'Bearer ' + access.bridgeToken } });
+    expect(localStorage.setItem).not.toHaveBeenCalled();
+    data.businessId = 'different-business';
+    await vi.advanceTimersByTimeAsync(500);
+    expect(connection.getSnapshot()).toMatchObject({ connected: false, reading: null });
+    expect(connection.getSnapshot().message).toContain('different business');
+  });
+
   it('invalidates captures for intermediate TCP changes and reconnects hidden between polls', async () => {
     const data = { service: 'jay-pos-scale-bridge', connected: true, sessionId: 'first-session', revision: 1, sequence: 1, frame: 'ST,GS,1kg', ageMs: 0 };
     vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => new Response(JSON.stringify(data))));

@@ -17,7 +17,7 @@ export function weightInUnit(kilograms: number, unit: string): number | null {
   return factor && Number.isFinite(kilograms) ? kilograms / factor : null;
 }
 
-export function parseScaleFrame(raw: string, protocol: ScaleProtocol = 'status-ascii', defaultUnit: ScaleUnit = 'kg', defaultNet = false): ScaleParseResult {
+function parseAsciiFrame(raw: string, requireStatus: boolean, defaultUnit: ScaleUnit, defaultNet: boolean): ScaleParseResult {
   if (raw.length > 4096) return { reading: null, issue: 'invalid' };
   const text = raw.trim();
   const frame = (text.startsWith(String.fromCharCode(2)) ? text.slice(1) : text).trim();
@@ -29,12 +29,28 @@ export function parseScaleFrame(raw: string, protocol: ScaleProtocol = 'status-a
   const unstable = flags.includes('US') || flags.includes('UNSTABLE');
   const net = flags.includes('NT') || flags.includes('NET');
   const gross = flags.includes('GS') || flags.includes('GROSS');
-  if ((stable && unstable) || (net && gross) || (protocol === 'status-ascii' && !flags.length)) return { reading: null, issue: 'invalid' };
+  if ((stable && unstable) || (net && gross) || (requireStatus && !flags.length)) return { reading: null, issue: 'invalid' };
   const unit = (match[3]?.toLowerCase() || defaultUnit) as ScaleUnit;
   const value = Number(match[2].replace(/\s/g, '').replace(',', '.'));
   const kilograms = value * kilogramsPerUnit[unit];
   if (!Number.isFinite(kilograms) || Math.abs(kilograms) > 1_000_000) return { reading: null, issue: 'invalid' };
   return { reading: { kilograms, unit, stable: unstable ? false : stable ? true : null, net: net || (!gross && defaultNet), raw: frame.slice(0, 256) }, issue: null };
+}
+
+export const scaleProtocolAdapters = {
+  'status-ascii': {
+    key: 'status-ascii', label: 'Status text (ST / US, GS / NT)', hardwareTested: false,
+    decode: (raw: string, unit: ScaleUnit, net: boolean) => parseAsciiFrame(raw, true, unit, net),
+  },
+  'plain-ascii': {
+    key: 'plain-ascii', label: 'Plain text (cashier confirms stability)', hardwareTested: false,
+    decode: (raw: string, unit: ScaleUnit, net: boolean) => parseAsciiFrame(raw, false, unit, net),
+  },
+} as const;
+
+export function parseScaleFrame(raw: string, protocol: ScaleProtocol = 'status-ascii', defaultUnit: ScaleUnit = 'kg', defaultNet = false): ScaleParseResult {
+  const adapter = Object.prototype.hasOwnProperty.call(scaleProtocolAdapters, protocol) ? scaleProtocolAdapters[protocol] : null;
+  return adapter ? adapter.decode(raw, defaultUnit, defaultNet) : { reading: null, issue: 'invalid' };
 }
 
 export class ScaleFrameBuffer {

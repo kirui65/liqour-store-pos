@@ -12,6 +12,10 @@ describe('scale frame decoding', () => {
     expect(parseScaleFrame('1.250kg', 'plain-ascii').reading).toMatchObject({ kilograms: 1.25, stable: null });
     expect(parseScaleFrame('1250', 'plain-ascii', 'g', true).reading).toMatchObject({ kilograms: 1.25, stable: null, net: true });
   });
+  it('rejects unregistered adapters instead of falling back to a permissive parser', () => {
+    expect(parseScaleFrame('ST,GS,1kg', 'vendor-plugin' as never).issue).toBe('invalid');
+    expect(parseScaleFrame('ST,GS,1kg', 'toString' as never).issue).toBe('invalid');
+  });
   it('respects explicit units and net markers over fallback settings', () => {
     expect(parseScaleFrame('ST,GS,1000 g', 'status-ascii', 'kg', true).reading).toMatchObject({ kilograms: 1, net: false });
     expect(parseScaleFrame('ST,NT,2 lb').reading?.kilograms).toBeCloseTo(0.90718474);

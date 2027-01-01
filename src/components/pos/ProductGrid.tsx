@@ -7,7 +7,7 @@ import type { BusinessType } from '../../lib/businessTypes';
 import { getCatalogFilterValues, getExpiryStatus, getPackSize, getProductDetailLabels, matchesProductSearch } from '../../lib/businessWorkflow';
 import { cartStockQuantity } from '../../lib/cartStock';
 import { ProductQuantityDialog } from './ProductQuantityDialog';
-import { ScalePanel } from './ScalePanel';
+import { ScaleWorkspace } from './ScaleWorkspace';
 
 interface ProductGridProps {
   onAddToCart: (product: Product, weight?: number, quantity?: number) => void;
@@ -178,7 +178,7 @@ export function ProductGrid({ onAddToCart }: ProductGridProps) {
         {scanFeedback && <p role="status" className="shrink-0 bg-amber-50 px-4 py-2 text-sm text-amber-900">{scanFeedback}</p>}
         {state.settings.businessType === 'retail' && <p className="shrink-0 px-4 pt-2 text-xs text-gray-500">Scan a barcode or enter an exact SKU, then press Enter to add it.</p>}
 
-        {state.settings.businessType === 'butchery' && <ScalePanel />}
+        {state.settings.businessType === 'butchery' && <ScaleWorkspace />}
 
         {/* Product Grid */}
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 pb-24 sm:p-4 sm:pb-24 lg:p-6">

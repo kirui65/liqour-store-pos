@@ -19,6 +19,9 @@ export interface ScaleSettings {
   bleFraming: 'delimited' | 'notification';
 }
 export interface ScaleSnapshot {
+  approvedForSales: boolean;
+  authorizationExpiresAt: number;
+  authorizationDeadline: number;
   status: ScaleStatus;
   connected: boolean;
   deviceName: string;
@@ -64,7 +67,8 @@ export const defaultScaleSettings: ScaleSettings = {
   protocol: 'status-ascii', unit: 'kg', net: false, timeoutSeconds: 5,
   bridgeUrl: 'http://127.0.0.1:17860', serviceUuid: '', characteristicUuid: '', bleFraming: 'delimited',
 };
-const disconnected: ScaleSnapshot = { status: 'disconnected', connected: false, deviceName: '', message: '', reading: null, receivedAt: 0, receivedMonotonic: 0, sequence: 0, connectionId: 0, validityId: 0 };
+const disconnected: ScaleSnapshot = { approvedForSales: false, authorizationExpiresAt: 0, authorizationDeadline: 0, status: 'disconnected', connected: false, deviceName: '', message: '', reading: null, receivedAt: 0, receivedMonotonic: 0, sequence: 0, connectionId: 0, validityId: 0 };
+export interface ScaleAccess { approvedForSales: boolean; expiresAt: number; deadline: number; bridgeToken?: string; businessId: string; counterId: string }
 
 async function withDeadline<Result>(operation: Promise<Result>, milliseconds = 10000): Promise<Result> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -103,7 +107,8 @@ export function validateScaleSettings(settings: ScaleSettings) {
 }
 
 export function scaleReadingForSale(snapshot: ScaleSnapshot, unit: string, confirmed: boolean, now = Date.now(), timeoutSeconds = 5) {
-  if (!snapshot.connected || !snapshot.reading || !['stable', 'unconfirmed'].includes(snapshot.status)
+  if (!snapshot.approvedForSales || now >= snapshot.authorizationExpiresAt || performance.now() >= snapshot.authorizationDeadline
+    || !snapshot.connected || !snapshot.reading || !['stable', 'unconfirmed'].includes(snapshot.status)
     || now - snapshot.receivedAt > timeoutSeconds * 1000 || snapshot.receivedAt > now
     || performance.now() - snapshot.receivedMonotonic > timeoutSeconds * 1000 || snapshot.receivedMonotonic > performance.now()
     || snapshot.reading.stable === false || (snapshot.reading.stable === null && !confirmed)) return null;
@@ -112,6 +117,7 @@ export function scaleReadingForSale(snapshot: ScaleSnapshot, unit: string, confi
 }
 
 export class ScaleConnection {
+  constructor(private requireAuthorization = false) {}
   private snapshot: ScaleSnapshot = { ...disconnected };
   private settings = { ...defaultScaleSettings };
   private listeners = new Set<() => void>();
@@ -122,6 +128,7 @@ export class ScaleConnection {
   private connectedAt = 0;
   private connectedMonotonic = 0;
   private connectionCounter = 0;
+  private selectedSerial: { businessId: string; counterId: string; port: SerialPortLike } | null = null;
 
   getSnapshot = () => this.snapshot;
   subscribe = (listener: () => void) => {
@@ -129,11 +136,17 @@ export class ScaleConnection {
     return () => { this.listeners.delete(listener); };
   };
   getSettings = () => ({ ...this.settings });
+  clearDeviceSelection = () => { this.selectedSerial = null; };
+  renewAuthorization = (approvedForSales: boolean, expiresAt: number, deadline: number) => {
+    this.publish({ approvedForSales, authorizationExpiresAt: expiresAt, authorizationDeadline: deadline });
+    this.checkFreshness();
+  };
 
   private publish(update: Partial<ScaleSnapshot>) {
     const previous = this.snapshot;
     const next = { ...previous, ...update };
     if (next.status !== previous.status || next.connected !== previous.connected || next.connectionId !== previous.connectionId
+      || next.approvedForSales !== previous.approvedForSales
       || next.reading?.kilograms !== previous.reading?.kilograms || next.reading?.net !== previous.reading?.net) {
       next.validityId = previous.validityId + 1;
     }
@@ -156,6 +169,10 @@ export class ScaleConnection {
 
   checkFreshness = (now = Date.now()) => {
     if (!this.snapshot.connected) return;
+    if (now >= this.snapshot.authorizationExpiresAt || performance.now() >= this.snapshot.authorizationDeadline) {
+      this.lostConnection(this.generation, 'Counter authorisation expired. Check your network and reconnect.', true);
+      return;
+    }
     const lastData = this.snapshot.receivedAt || this.connectedAt;
     const lastMonotonic = this.snapshot.receivedAt ? this.snapshot.receivedMonotonic : this.connectedMonotonic;
     if ((now < lastData || now - lastData > this.settings.timeoutSeconds * 1000 || performance.now() - lastMonotonic > this.settings.timeoutSeconds * 1000) && this.snapshot.status !== 'stale') {
@@ -194,22 +211,23 @@ export class ScaleConnection {
     await this.cleanupPending;
   };
 
-  connect = async (settings: ScaleSettings, remembered = false) => {
+  connect = async (settings: ScaleSettings, remembered = false, access?: ScaleAccess) => {
     if (this.snapshot.status === 'connecting') return;
     validateScaleSettings(settings);
+    if (this.requireAuthorization && (!access || Date.now() >= access.expiresAt || performance.now() >= access.deadline)) throw new Error('Choose an authorised business counter first.');
     const releasing = this.disconnect();
     const generation = this.generation;
     this.settings = { ...settings };
-    this.publish({ status: 'connecting', message: '' });
+    this.publish({ status: 'connecting', message: '', approvedForSales: access?.approvedForSales ?? !this.requireAuthorization, authorizationExpiresAt: access?.expiresAt ?? Infinity, authorizationDeadline: access?.deadline ?? Infinity });
     try {
       await releasing;
       if (generation !== this.generation) return;
       if (!window.isSecureContext) throw new Error('Open Jay POS using HTTPS or localhost to connect a scale.');
-      if (settings.transport === 'ethernet') await this.connectEthernet(generation);
+      if (settings.transport === 'ethernet') await this.connectEthernet(generation, access);
       else if (settings.transport === 'bluetooth-ble') await this.connectBle(generation);
-      else await this.connectSerial(generation, remembered);
+      else await this.connectSerial(generation, remembered, access);
       if (generation !== this.generation) return;
-      try { localStorage.setItem(settingsKey, JSON.stringify(settings)); } catch { return; }
+      if (!this.requireAuthorization) { try { localStorage.setItem(settingsKey, JSON.stringify(settings)); } catch { return; } }
     } catch (error) {
       if (generation !== this.generation) return;
       const releasing = this.disconnect();
@@ -222,17 +240,19 @@ export class ScaleConnection {
     }
   };
 
-  private async connectSerial(generation: number, remembered: boolean) {
+  private async connectSerial(generation: number, remembered: boolean, access?: ScaleAccess) {
     const serial = (navigator as ScaleNavigator).serial;
     if (!serial) throw new Error('Serial access is unavailable in this browser. Use a supported desktop Chrome/Brave browser. Pair Bluetooth Classic in the computer settings first.');
     const ports = remembered ? await serial.getPorts() : [];
-    if (remembered && ports.length !== 1) throw new Error('Choose Connect scale to select the correct device. No single previously permitted port is available.');
-    const port = remembered ? ports[0] : await serial.requestPort();
+    const selected = access && this.selectedSerial?.businessId === access.businessId && this.selectedSerial.counterId === access.counterId ? this.selectedSerial.port : null;
+    if (remembered && ((access && (!selected || !ports.includes(selected))) || (!access && ports.length !== 1))) throw new Error('Choose Connect scale to select the correct device for this counter and account.');
+    const port = remembered ? selected || ports[0] : await serial.requestPort();
     if (generation !== this.generation) return;
     await withDeadline(port.open({ baudRate: this.settings.baudRate, dataBits: this.settings.dataBits, stopBits: this.settings.stopBits, parity: this.settings.parity, flowControl: 'none' }).then(async () => {
       if (generation !== this.generation) await withDeadline(port.close(), 1500).catch(() => undefined);
     }));
     if (generation !== this.generation) return;
+    if (access) this.selectedSerial = { businessId: access.businessId, counterId: access.counterId, port };
     let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
     const onDisconnect = () => this.lostConnection(generation, 'Scale disconnected. Reconnect when it is available.', true);
     port.addEventListener('disconnect', onDisconnect);
@@ -343,7 +363,8 @@ export class ScaleConnection {
     pendingReading = null;
   }
 
-  private async connectEthernet(generation: number) {
+  private async connectEthernet(generation: number, access?: ScaleAccess) {
+    if (access && !/^[A-Za-z0-9_-]{43,128}$/.test(access.bridgeToken || '')) throw new Error('Enter the connector pairing token supplied by the installer. It is used only for this session.');
     const baseUrl = this.settings.bridgeUrl.replace(/\/$/, '');
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -358,11 +379,12 @@ export class ScaleConnection {
       const requestedAt = Date.now();
       const timeout = setTimeout(() => controller?.abort(), 3000);
       try {
-        const response = await fetch(`${baseUrl}/status`, { signal: controller.signal, cache: 'no-store', credentials: 'omit' });
+        const response = await fetch(`${baseUrl}/status`, { signal: controller.signal, cache: 'no-store', credentials: 'omit', redirect: 'error', headers: access ? { Authorization: `Bearer ${access.bridgeToken}` } : undefined });
         if (!response.ok) throw new Error('The local scale connector rejected the request. Check its allowed website origins.');
         const data = await response.json();
         if (stopped || generation !== this.generation) return;
         if (data.service !== 'jay-pos-scale-bridge' || typeof data.connected !== 'boolean') throw new Error('This address is not a Jay POS scale connector.');
+        if (access && (data.businessId !== access.businessId || data.counterId !== access.counterId)) throw new Error('Connector belongs to a different business or counter. Ask the installer to correct its binding.');
         if (data.connected) {
           if (!Number.isSafeInteger(data.sequence) || data.sequence < 0 || !Number.isSafeInteger(data.revision) || data.revision < 0
             || typeof data.sessionId !== 'string' || !data.sessionId || data.sessionId.length > 128
@@ -397,4 +419,4 @@ export class ScaleConnection {
   }
 }
 
-export const scaleConnection = new ScaleConnection();
+export const scaleConnection = new ScaleConnection(true);

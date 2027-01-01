@@ -5,6 +5,7 @@ import { createPasswordAuthClient, supabase } from '../lib/supabase'
 import { User } from '../types'
 import { usersService } from '../lib/services'
 import { swalConfig } from '../lib/sweetAlert'
+import { scaleCounterSession } from '../lib/scaleCounterSession'
 
 interface AuthContextType {
   user: SupabaseUser | null
@@ -117,6 +118,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } = supabase.auth.onAuthStateChange((_event, nextSession) => {
       const requestId = ++profileRequest.current
       const nextUserId = nextSession?.user?.id ?? null
+      if (nextUserId !== activeUserIdRef.current) scaleCounterSession.setAccount('', '')
       const isSameActiveUser = Boolean(
         nextUserId
         && activeUserIdRef.current === nextUserId
@@ -196,6 +198,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (requestId !== profileRequest.current) return
+      scaleCounterSession.setAccount(userId, membership?.active && !isPlatformOwner ? membership.business_id : '')
       setProfile({
         id: data.id,
         username: data.username,
@@ -367,6 +370,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }
 
   async function signOut() {
+    scaleCounterSession.setAccount('', '')
     setLoading(true)
     profileRequest.current += 1
     try {

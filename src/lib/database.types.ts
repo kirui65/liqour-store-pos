@@ -9,6 +9,18 @@ export type Json =
 export interface Database {
   public: {
     Tables: {
+      scale_counters: {
+        Row: { id: string; business_id: string; counter_name: string; model_key: string; model_name: string; settings: Json; enabled: boolean; version: number; verified_at: string | null; verified_by: string | null; installation_check: Json | null; updated_at: string }
+        Insert: never
+        Update: never
+        Relationships: []
+      }
+      scale_counter_audit: {
+        Row: { id: number; business_id: string; counter_id: string; actor_id: string; action: string; version: number; details: Json; created_at: string }
+        Insert: never
+        Update: never
+        Relationships: []
+      }
       businesses: {
         Row: {
           business_type: string
@@ -1065,6 +1077,9 @@ export interface Database {
       [_ in never]: never
     }
     Functions: {
+      save_scale_counter: { Args: { p_details: Json; p_id?: string; p_version?: number }; Returns: Json }
+      check_scale_installation: { Args: { p_id: string; p_version: number; p_check: Json }; Returns: Json }
+      lease_scale_counter: { Args: { p_id: string; p_version: number; p_token: string; p_release?: boolean }; Returns: boolean }
       save_product: {
         Args: { p_product: Json; p_product_id?: string; p_batches?: Json }
         Returns: string
