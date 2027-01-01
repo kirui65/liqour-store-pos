@@ -29,15 +29,16 @@ export function POSTerminal({ onOpenShift = () => {} }: { onOpenShift?: () => vo
   const [showBillCashierPin, setShowBillCashierPin] = useState(false);
   const [pendingBillCashierId, setPendingBillCashierId] = useState<string | null>(null);
   const [orderReadyCashierId, setOrderReadyCashierId] = useState<string | null>(null);
-  const [pendingProduct, setPendingProduct] = useState<{ product: Product; weight?: number } | null>(null);
+  const [pendingProduct, setPendingProduct] = useState<{ product: Product; weight?: number; quantity?: number } | null>(null);
   const previousActiveTab = useRef(state.activeSalesTab);
   const activeTable = state.salesTabs.find(tab => tab.id === state.activeSalesTab);
   const cashierName = user && profile && profile.id === user.id ? profile.name : state.currentUser?.name || profile?.phone || user?.phone || 'Unknown';
   const cartItemCount = state.cart.reduce((sum, item) => sum + item.quantity, 0);
 
-  const addProductToCart = useCallback((product: Product, weight: number | undefined, cashierId: string, cashier: string) => {
+  const addProductToCart = useCallback((product: Product, weight: number | undefined, cashierId: string, cashier: string, quantity = 1) => {
     const latestProduct = state.products.find(entry => entry.id === product.id) || product;
-    const increment = product.isWeightBased ? weight ?? 0 : 1;
+    if (!Number.isSafeInteger(quantity) || quantity <= 0 || (product.isWeightBased && quantity !== 1)) return;
+    const increment = product.isWeightBased ? weight ?? 0 : quantity;
     if (!Number.isFinite(increment) || increment <= 0) return;
     const requestedStock = cartStockQuantity(state.cart, product.id) + increment;
     if (latestProduct.trackInventory !== false && requestedStock > latestProduct.stock + 1e-9) {
@@ -53,7 +54,7 @@ export function POSTerminal({ onOpenShift = () => {} }: { onOpenShift?: () => vo
     
     if (existingItemIndex >= 0 && !product.isWeightBased) {
       const existingItem = state.cart[existingItemIndex];
-      const newQuantity = existingItem.quantity + 1;
+      const newQuantity = existingItem.quantity + quantity;
       const itemPrice = product.price;
       const existingTotal = itemPrice * existingItem.quantity;
       const nextTotal = itemPrice * newQuantity;
@@ -75,9 +76,8 @@ export function POSTerminal({ onOpenShift = () => {} }: { onOpenShift?: () => vo
       }
     } else {
       // For weight-based products or new items
-      const quantity = product.isWeightBased ? 1 : 1;
       const itemWeight = weight || undefined;
-      const price = product.isWeightBased ? (product.pricePerUnit || 0) * (weight || 1) : product.price;
+      const price = product.isWeightBased ? (product.pricePerUnit || 0) * (weight || 1) : product.price * quantity;
       
       const newItem = {
         product,
@@ -94,20 +94,20 @@ export function POSTerminal({ onOpenShift = () => {} }: { onOpenShift?: () => vo
 
   }, [dispatch, state.cart, state.products]);
 
-  const addToCart = (product: Product, weight?: number) => {
+  const addToCart = (product: Product, weight?: number, quantity = 1) => {
     if (!user || !profile || profile.id !== user.id) return;
     if (requiresCashierPin && orderReadyCashierId !== user.id) {
-      setPendingProduct({ product, weight });
+      setPendingProduct({ product, weight, quantity });
       setShowOrderCashierPin(true);
       return;
     }
-    addProductToCart(product, weight, user.id, profile.name);
+    addProductToCart(product, weight, user.id, profile.name, quantity);
   };
 
   useEffect(() => {
     if (!pendingProduct || !user || !profile || profile.id !== user.id || orderReadyCashierId !== user.id) return;
     if (state.loading || !state.activeSalesTab) return;
-    addProductToCart(pendingProduct.product, pendingProduct.weight, user.id, profile.name);
+    addProductToCart(pendingProduct.product, pendingProduct.weight, user.id, profile.name, pendingProduct.quantity);
     setPendingProduct(null);
   }, [addProductToCart, orderReadyCashierId, pendingProduct, profile, state.activeSalesTab, state.loading, user]);
 

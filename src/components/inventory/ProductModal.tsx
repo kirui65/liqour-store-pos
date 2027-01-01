@@ -6,6 +6,8 @@ import { useAuth } from '../../context/AuthContext';
 import { calculateGrossProfit } from '../../lib/posMetrics';
 import Swal from 'sweetalert2';
 import { getBusinessProfile } from '../../lib/businessTypes';
+import type { ProductBusinessDetails } from '../../lib/businessTypes';
+import { normalizeBusinessDetails } from '../../lib/businessWorkflow';
 
 interface ProductModalProps {
   isOpen: boolean;
@@ -46,6 +48,7 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
   });
   
   const [batches, setBatches] = useState<ProductBatch[]>([]);
+  const [businessDetails, setBusinessDetails] = useState<ProductBusinessDetails>({});
   const [categoryOpen, setCategoryOpen] = useState(false);
   const [activeCategoryIndex, setActiveCategoryIndex] = useState(-1);
   const categoryPickerRef = useRef<HTMLDivElement>(null);
@@ -98,6 +101,7 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
         trackInventory: product.trackInventory ?? true,
       });
       setBatches(product.batches || []);
+      setBusinessDetails(normalizeBusinessDetails(product.businessDetails));
     } else {
       setFormData({
         name: '',
@@ -122,6 +126,7 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
         trackInventory: true,
       });
       setBatches([]);
+      setBusinessDetails({});
     }
   }, [product, businessProfile]);
 
@@ -134,6 +139,10 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
   if (!isOpen || !canManageProducts) return null;
 
   const handleSubmit = async () => {
+    if (businessDetails.packSize && (!Number.isInteger(Number(businessDetails.packSize)) || Number(businessDetails.packSize) < 2 || Number(businessDetails.packSize) > 1000)) {
+      await Swal.fire({ title: 'Check pack size', text: 'Enter a whole number between 2 and 1,000 items per pack or leave it blank.', icon: 'error' });
+      return;
+    }
     // Validate required fields
     if (!formData.name.trim()) {
       await Swal.fire({
@@ -251,6 +260,7 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
       minStock: formData.trackInventory ? Number(formData.minStock) : 0,
       category: formData.category,
       brand: formData.brand.trim() || undefined,
+      businessDetails: normalizeBusinessDetails(businessDetails),
       volumeMl: formData.volumeMl ? parseInt(formData.volumeMl, 10) : undefined,
       abv: formData.abv ? parseFloat(formData.abv) : undefined,
       ageRestricted: formData.ageRestricted,
@@ -606,6 +616,20 @@ export function ProductModal({ isOpen, onClose, product }: ProductModalProps) {
               </label>
             </div>
           </div>
+
+          <section className="rounded-2xl border border-amber-200 bg-amber-50/50 p-4" aria-labelledby="business-product-details">
+            <h3 id="business-product-details" className="text-lg font-semibold text-gray-900">{businessProfile.label} details</h3>
+            <p className="mt-1 text-sm text-gray-600">Details appear in product search and on sales cards.{state.settings.businessType === 'cosmetics' ? ' Use a separate SKU and stock quantity for each shade and size.' : ''}</p>
+            <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+              {businessProfile.productFields.map(field => (
+                <div key={field.key}>
+                  <label htmlFor={`business-detail-${field.key}`} className="mb-2 block text-sm font-medium text-gray-700">{field.label}</label>
+                  <input id={`business-detail-${field.key}`} type={field.numeric ? 'number' : 'text'} min={field.numeric ? 2 : undefined} max={field.numeric ? 1000 : undefined} step={field.numeric ? 1 : undefined} maxLength={160} value={businessDetails[field.key] || ''} onChange={event => setBusinessDetails(current => ({ ...current, [field.key]: event.target.value }))} className="input" placeholder={field.placeholder} />
+                </div>
+              ))}
+            </div>
+            {businessProfile.packSales && <p className="mt-3 text-xs text-gray-600">Stock and prices are per single item. Pack sales multiply the single-item price and deduct the full item count.</p>}
+          </section>
 
           <div>
             <h3 className="text-lg font-semibold text-gray-900 mb-4">Pricing & Stock</h3>

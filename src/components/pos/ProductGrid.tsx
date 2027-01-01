@@ -1,11 +1,16 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
-import { Search, Plus, Package, Scale, X, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Search, Plus, Package, Scale, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Product } from '../../types';
 import { useApp } from '../../context/SupabaseAppContext';
 import { getBusinessProfile } from '../../lib/businessTypes';
+import type { BusinessType } from '../../lib/businessTypes';
+import { getCatalogFilterValues, getExpiryStatus, getPackSize, getProductDetailLabels, matchesProductSearch } from '../../lib/businessWorkflow';
+import { cartStockQuantity } from '../../lib/cartStock';
+import { ProductQuantityDialog } from './ProductQuantityDialog';
+import { ScalePanel } from './ScalePanel';
 
 interface ProductGridProps {
-  onAddToCart: (product: Product, weight?: number) => void;
+  onAddToCart: (product: Product, weight?: number, quantity?: number) => void;
 }
 
 export function ProductGrid({ onAddToCart }: ProductGridProps) {
@@ -13,20 +18,20 @@ export function ProductGrid({ onAddToCart }: ProductGridProps) {
   const businessProfile = getBusinessProfile(state.settings.businessType);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
-  const [showWeightModal, setShowWeightModal] = useState<Product | null>(null);
-  const [weight, setWeight] = useState('');
+  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  const [catalogFilter, setCatalogFilter] = useState('All');
+  const [scanFeedback, setScanFeedback] = useState('');
   const categoriesRef = useRef<HTMLDivElement>(null);
   const [showLeftScroll, setShowLeftScroll] = useState(false);
   const [showRightScroll, setShowRightScroll] = useState(false);
 
   const filteredProducts = state.products.filter(product => {
-    const matchesSearch = product.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                         (product.brand && product.brand.toLowerCase().includes(searchTerm.toLowerCase())) ||
-                         product.sku.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                         (product.barcode && product.barcode.includes(searchTerm));
+    const matchesSearch = matchesProductSearch(product, searchTerm);
     const matchesCategory = selectedCategory === 'All' || product.category === selectedCategory;
-    return matchesSearch && matchesCategory && product.active;
+    const matchesCatalog = catalogFilter === 'All' || getCatalogFilterValues(product, state.settings.businessType).includes(catalogFilter);
+    return matchesSearch && matchesCategory && matchesCatalog && product.active;
   });
+  const catalogOptions = [...new Set(state.products.filter(product => product.active).flatMap(product => getCatalogFilterValues(product, state.settings.businessType)))].sort();
 
   const categories = useMemo(() => ['All', ...Array.from(new Set(state.products.map(p => p.category)))], [state.products]);
   const isTouchMode = state.settings.interfaceMode === 'touch';
@@ -64,20 +69,29 @@ export function ProductGrid({ onAddToCart }: ProductGridProps) {
   };
 
   const handleProductClick = (product: Product) => {
-    if (product.isWeightBased) {
-      setShowWeightModal(product);
-      setWeight('');
+    if (product.isWeightBased || (businessProfile.packSales && getPackSize(product) > 1)) {
+      setSelectedProduct(product);
     } else {
       onAddToCart(product);
     }
   };
 
-  const handleWeightSubmit = () => {
-    if (showWeightModal && weight && parseFloat(weight) > 0) {
-      onAddToCart(showWeightModal, parseFloat(weight));
-      setShowWeightModal(null);
-      setWeight('');
+  const scanProduct = () => {
+    const query = searchTerm.trim().toLocaleLowerCase();
+    if (!query) return;
+    const matches = state.products.filter(product => product.active && [product.barcode, product.sku].some(value => value?.toLocaleLowerCase() === query));
+    if (matches.length !== 1) {
+      setScanFeedback(matches.length > 1 ? 'More than one product uses that code. Select the correct product below.' : 'No exact barcode or SKU match. Select a product or scan another code.');
+      return;
     }
+    const product = matches[0];
+    if (product.trackInventory !== false && product.stock <= cartStockQuantity(state.cart, product.id)) {
+      setScanFeedback(`${product.name} has no stock available for this cart.`);
+      return;
+    }
+    handleProductClick(product);
+    setSearchTerm('');
+    setScanFeedback(`Selected ${product.name}.`);
   };
 
   return (
@@ -86,8 +100,10 @@ export function ProductGrid({ onAddToCart }: ProductGridProps) {
         {/* Search and Filter Bar */}
         <div className="shrink-0 border-b border-gray-100 bg-white p-3 sm:p-4 lg:p-6">
           <div className="mb-2 sm:mb-4">
-            <p className="text-sm font-semibold text-gray-900">{businessProfile.label}</p>
+            <p className="text-xs font-semibold uppercase tracking-wide text-amber-800">{businessProfile.label}</p>
+            <h2 className="mt-1 text-lg font-bold text-gray-950">{businessProfile.workspaceTitle}</h2>
             <p className="mt-1 hidden text-xs text-gray-500 sm:block">{businessProfile.description}</p>
+            <div className="mt-2 flex flex-wrap gap-1.5">{businessProfile.highlights.map(highlight => <span key={highlight} className="rounded-full bg-amber-50 px-2 py-1 text-[11px] font-medium text-amber-900">{highlight}</span>)}</div>
           </div>
           <div className="flex min-w-0 flex-col gap-2 sm:gap-4 lg:flex-row">
             <div className="relative min-w-0 flex-1">
@@ -96,11 +112,18 @@ export function ProductGrid({ onAddToCart }: ProductGridProps) {
                 type="text"
                 placeholder={businessProfile.searchPlaceholder}
                 value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
+                onChange={(event) => { setSearchTerm(event.target.value); setScanFeedback(''); }}
+                onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); scanProduct(); } }}
                 className={`input h-11 pl-10 text-base sm:pl-12 ${isTouchMode ? 'sm:h-14 sm:text-lg' : 'sm:h-12'}`}
                 aria-label={businessProfile.searchPlaceholder}
               />
             </div>
+            {businessProfile.catalogFilter && (
+              <select aria-label={businessProfile.catalogFilter === 'brand' ? 'Filter by brand' : 'Filter by animal species'} value={catalogFilter} onChange={event => setCatalogFilter(event.target.value)} className="select h-11 max-w-full lg:max-w-44">
+                <option value="All">{businessProfile.catalogFilter === 'brand' ? 'All brands' : 'All animal species'}</option>
+                {catalogOptions.map(option => <option key={option} value={option}>{option}</option>)}
+              </select>
+            )}
             
             <div className="relative flex min-w-0 items-center lg:max-w-[50%]">
               {/* Left scroll button */}
@@ -152,6 +175,11 @@ export function ProductGrid({ onAddToCart }: ProductGridProps) {
           </div>
         </div>
 
+        {scanFeedback && <p role="status" className="shrink-0 bg-amber-50 px-4 py-2 text-sm text-amber-900">{scanFeedback}</p>}
+        {state.settings.businessType === 'retail' && <p className="shrink-0 px-4 pt-2 text-xs text-gray-500">Scan a barcode or enter an exact SKU, then press Enter to add it.</p>}
+
+        {state.settings.businessType === 'butchery' && <ScalePanel />}
+
         {/* Product Grid */}
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 pb-24 sm:p-4 sm:pb-24 lg:p-6">
           {filteredProducts.length === 0 ? (
@@ -175,6 +203,7 @@ export function ProductGrid({ onAddToCart }: ProductGridProps) {
                   onAddToCart={handleProductClick}
                   isTouchMode={isTouchMode}
                   currency={state.settings.currency}
+                  businessType={state.settings.businessType}
                 />
               ))}
             </div>
@@ -182,80 +211,8 @@ export function ProductGrid({ onAddToCart }: ProductGridProps) {
         </div>
       </div>
 
-      {/* Weight Input Modal */}
-      {showWeightModal && (
-        <div className="modal-overlay">
-          <div className="modal max-w-sm">
-            <div className="modal-header">
-              <h3 className="text-lg font-bold text-gray-900">Enter Weight</h3>
-              <button
-                onClick={() => setShowWeightModal(null)}
-                className="text-gray-400 hover:text-gray-600"
-                aria-label="Close weight dialog"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            
-            <div className="modal-body space-y-4">
-              <div className="text-center">
-                <div className="bg-amber-100 p-4 rounded-2xl mb-4">
-                  <Scale className="h-8 w-8 text-amber-600 mx-auto" />
-                </div>
-                <h4 className="font-semibold text-gray-900">{showWeightModal.name}</h4>
-                <p className="text-sm text-gray-600">
-                  {state.settings.currency} {showWeightModal.pricePerUnit?.toFixed(2)} per {showWeightModal.unit}
-                </p>
-              </div>
-              
-              <div>
-                <label htmlFor="product-weight" className="block text-sm font-medium text-gray-700 mb-2">
-                  Weight ({showWeightModal.unit})
-                </label>
-                <input
-                  type="number"
-                  id="product-weight"
-                  min="0.01"
-                  max={showWeightModal.trackInventory === false ? undefined : showWeightModal.stock}
-                  step="0.01"
-                  value={weight}
-                  onChange={(e) => setWeight(e.target.value)}
-                  className="input"
-                  placeholder={`Enter weight in ${showWeightModal.unit}`}
-                  autoFocus
-                  aria-label={`Weight in ${showWeightModal.unit}`}
-                />
-              </div>
-              
-              {weight && parseFloat(weight) > 0 && (
-                <div className="bg-amber-50 p-3 rounded-xl">
-                  <div className="flex justify-between text-sm">
-                    <span>Total Price:</span>
-                    <span className="font-semibold">
-                      {state.settings.currency} {((showWeightModal.pricePerUnit || 0) * parseFloat(weight)).toFixed(2)}
-                    </span>
-                  </div>
-                </div>
-              )}
-            </div>
-            
-            <div className="modal-footer">
-              <button
-                onClick={() => setShowWeightModal(null)}
-                className="btn btn-secondary btn-md"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleWeightSubmit}
-                disabled={!weight || parseFloat(weight) <= 0}
-                className="btn btn-primary btn-md disabled:opacity-50"
-              >
-                Add to Cart
-              </button>
-            </div>
-          </div>
-        </div>
+      {selectedProduct && (
+        <ProductQuantityDialog key={selectedProduct.id} product={selectedProduct} businessType={state.settings.businessType} currency={state.settings.currency} availableStock={Math.max(0, selectedProduct.stock - cartStockQuantity(state.cart, selectedProduct.id))} onClose={() => setSelectedProduct(null)} onConfirm={onAddToCart} />
       )}
     </>
   );
@@ -266,9 +223,12 @@ interface ProductCardProps {
   onAddToCart: (product: Product) => void;
   isTouchMode: boolean;
   currency: string;
+  businessType: BusinessType;
 }
 
-function ProductCard({ product, onAddToCart, isTouchMode, currency }: ProductCardProps) {
+function ProductCard({ product, onAddToCart, isTouchMode, currency, businessType }: ProductCardProps) {
+  const businessProfile = getBusinessProfile(businessType);
+  const expiryStatus = businessProfile.expiryAlerts ? getExpiryStatus(product, businessProfile.expiryDays) : null;
   // Only check stock levels if inventory tracking is enabled
   // Default to true if trackInventory is undefined (for backwards compatibility)
   const shouldTrackInventory = product.trackInventory !== false;
@@ -338,6 +298,8 @@ function ProductCard({ product, onAddToCart, isTouchMode, currency }: ProductCar
           }`}>
             {product.name}
           </h3>
+          {getProductDetailLabels(product, businessType).map(detail => <p key={detail} className="line-clamp-1 text-xs text-gray-600">{detail}</p>)}
+          {expiryStatus && <p className={`text-xs font-semibold ${expiryStatus === 'expired' ? 'text-red-700' : 'text-orange-700'}`}>{expiryStatus === 'expired' ? 'Expired batch recorded — review stock' : `Batch due within ${businessProfile.expiryDays} days`}</p>}
 
           {(product.brand || product.volumeMl || product.abv !== undefined) && (
             <p className="line-clamp-1 text-xs font-medium text-gray-500 sm:line-clamp-none">

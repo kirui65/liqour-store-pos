@@ -7,12 +7,14 @@ import { ProductModal } from '../inventory/ProductModal';
 import { ProductGrid } from '../pos/ProductGrid';
 import { SalesTabManager } from '../pos/SalesTabManager';
 import { BusinessOnboardingManager } from './BusinessOnboardingManager';
+import { ProductQuantityDialog } from '../pos/ProductQuantityDialog';
+import type { CartItem, Product, SalesTab } from '../../types';
 
 const app = vi.hoisted(() => ({
   profile: { id: 'manager', name: 'Manager', email: 'manager@example.com', role: 'manager', isPlatformOwner: false },
   state: {
     settings: { businessType: 'retail' as BusinessType, currency: 'KSh', interfaceMode: 'touch' },
-    products: [], salesTabs: [], users: [], cart: [],
+    products: [] as Product[], salesTabs: [] as SalesTab[], users: [], cart: [] as CartItem[], activeSalesTab: '',
   },
 }));
 
@@ -33,7 +35,7 @@ function renderProductForm() {
 }
 
 describe('business-specific screens', () => {
-  beforeEach(() => { app.state.settings.businessType = 'retail'; app.profile.role = 'manager'; app.profile.isPlatformOwner = false; });
+  beforeEach(() => { app.state.settings.businessType = 'retail'; app.profile.role = 'manager'; app.profile.isPlatformOwner = false; app.state.products = []; app.state.salesTabs = []; app.state.cart = []; app.state.activeSalesTab = ''; });
 
   it('offers all six business types during owner onboarding', () => {
     app.profile.isPlatformOwner = true;
@@ -91,7 +93,48 @@ describe('business-specific screens', () => {
     app.state.settings.businessType = businessType;
     const markup = renderToStaticMarkup(createElement(ProductGrid, { onAddToCart: vi.fn() }));
     expect(markup).toContain(BUSINESS_PROFILES[businessType].label);
+    expect(markup).toContain(BUSINESS_PROFILES[businessType].workspaceTitle.replace(/&/g, '&amp;'));
     const tabs = renderToStaticMarkup(createElement(SalesTabManager));
     expect(tabs).toContain(businessType === 'bar' ? 'Open a new table bill' : 'Open a new sale bill');
+  });
+
+  it.each(Object.keys(BUSINESS_PROFILES) as BusinessType[])('shows the configured %s catalog fields', businessType => {
+    app.state.settings.businessType = businessType;
+    const markup = renderProductForm();
+    for (const field of BUSINESS_PROFILES[businessType].productFields) expect(markup).toContain(`id="business-detail-${field.key}"`);
+    if (businessType !== 'cosmetics') expect(markup).not.toContain('id="business-detail-shade"');
+    if (businessType !== 'veterinary') expect(markup).not.toContain('id="business-detail-animalSpecies"');
+  });
+
+  it('shows animal-species filtering for veterinary and brand filtering for cosmetics', () => {
+    app.state.settings.businessType = 'veterinary';
+    expect(renderToStaticMarkup(createElement(ProductGrid, { onAddToCart: vi.fn() }))).toContain('All animal species');
+    app.state.settings.businessType = 'cosmetics';
+    expect(renderToStaticMarkup(createElement(ProductGrid, { onAddToCart: vi.fn() }))).toContain('All brands');
+  });
+
+  it('renders a table board with unpaid amounts only for bars', () => {
+    app.state.settings.businessType = 'bar';
+    app.state.salesTabs = [{ id: 'table-1', name: 'Garden 1', cart: [], selectedCustomer: null, createdAt: new Date() }];
+    const markup = renderToStaticMarkup(createElement(SalesTabManager));
+    expect(markup).toContain('Table board');
+    expect(markup).toContain('Empty table');
+    expect(markup).toContain('open bills');
+    app.state.settings.businessType = 'retail';
+    expect(renderToStaticMarkup(createElement(SalesTabManager))).not.toContain('Table board');
+  });
+
+  it('offers tare and customer-budget tools for butchery products', () => {
+    const product = { id: 'beef', name: 'Beef', isWeightBased: true, pricePerUnit: 800, unit: 'kg' } as Product;
+    const markup = renderToStaticMarkup(createElement(ProductQuantityDialog, { product, businessType: 'butchery', currency: 'KSh', availableStock: 10, onClose: vi.fn(), onConfirm: vi.fn() }));
+    expect(markup).toContain('Tare / packaging');
+    expect(markup).toContain('By amount (KSh)');
+  });
+
+  it('offers full case quantities for configured liquor products', () => {
+    const product = { id: 'beer', name: 'Beer', price: 250, businessDetails: { packSize: '12' } } as Product;
+    const markup = renderToStaticMarkup(createElement(ProductQuantityDialog, { product, businessType: 'liquor_store', currency: 'KSh', availableStock: 24, onClose: vi.fn(), onConfirm: vi.fn() }));
+    expect(markup).toContain('Case of 12');
+    expect(markup).toContain('Single item');
   });
 });

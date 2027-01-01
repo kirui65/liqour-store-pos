@@ -437,6 +437,7 @@ export interface Database {
       }
       products: {
         Row: {
+          business_details: Json
           active: boolean | null
           abv: number | null
           age_restricted: boolean | null
@@ -462,6 +463,7 @@ export interface Database {
           updated_at: string | null
         }
         Insert: {
+          business_details?: Json
           active?: boolean | null
           abv?: number | null
           age_restricted?: boolean | null
@@ -487,6 +489,7 @@ export interface Database {
           updated_at?: string | null
         }
         Update: {
+          business_details?: Json
           active?: boolean | null
           abv?: number | null
           age_restricted?: boolean | null

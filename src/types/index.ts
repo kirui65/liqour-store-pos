@@ -1,4 +1,4 @@
-import type { BusinessType } from '../lib/businessTypes';
+import type { BusinessType, ProductBusinessDetails } from '../lib/businessTypes';
 
 export interface Product {
   id: string;
@@ -11,6 +11,7 @@ export interface Product {
   minStock: number;
   category: string;
   brand?: string;
+  businessDetails?: ProductBusinessDetails;
   volumeMl?: number;
   abv?: number;
   ageRestricted?: boolean;

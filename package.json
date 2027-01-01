@@ -18,7 +18,8 @@
     "build": "vite build",
     "test": "vitest run",
     "lint": "eslint .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "scale:bridge": "node scripts/scale-bridge.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.50.5",

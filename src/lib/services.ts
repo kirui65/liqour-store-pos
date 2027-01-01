@@ -2,6 +2,7 @@ import { supabase } from './supabase'
 import { CURRENCY, isBusinessType } from './businessTypes'
 import { fetchAllRows } from './pagination'
 import { roundMoney } from './saleTotals'
+import { normalizeBusinessDetails } from './businessWorkflow'
 import type { Database, Json } from './database.types'
 import {
   Product, Customer, Sale, Discount, User, AppSettings, SalesTab, CartItem, DiscountCondition,
@@ -76,6 +77,7 @@ async function saveProduct(product: Partial<Product>, id?: string): Promise<Prod
   if ('minStock' in product) details.min_stock = product.minStock ?? null;
   if ('category' in product) details.category = product.category ?? null;
   if ('brand' in product) details.brand = product.brand ?? null;
+  if ('businessDetails' in product) details.business_details = normalizeBusinessDetails(product.businessDetails);
   if ('volumeMl' in product) details.volume_ml = product.volumeMl ?? null;
   if ('abv' in product) details.abv = product.abv ?? null;
   if ('ageRestricted' in product) details.age_restricted = product.ageRestricted ?? null;
@@ -129,6 +131,7 @@ export const productsService = {
       minStock: product.min_stock || 0,
       category: product.category,
       brand: product.brand || undefined,
+      businessDetails: normalizeBusinessDetails(product.business_details),
       volumeMl: product.volume_ml || undefined,
       abv: product.abv ?? undefined,
       ageRestricted: product.age_restricted ?? true,
@@ -194,6 +197,7 @@ export const productsService = {
       minStock: data.min_stock || 0,
       category: data.category,
       brand: data.brand || undefined,
+      businessDetails: normalizeBusinessDetails(data.business_details),
       volumeMl: data.volume_ml || undefined,
       abv: data.abv ?? undefined,
       ageRestricted: data.age_restricted ?? true,

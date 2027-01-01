@@ -31,6 +31,14 @@ describe('product persistence', () => {
     await productsService.update('product-id', { price: 120 });
     expect(db.rpc).toHaveBeenCalledWith('save_product', { p_product: { price: 120 }, p_product_id: 'product-id', p_batches: undefined });
   });
+  it('saves business-specific details through the atomic product RPC', async () => {
+    await productsService.update('product-id', { businessDetails: { shade: ' Ruby Red ', skinType: 'Dry' } });
+    expect(db.rpc).toHaveBeenCalledWith('save_product', expect.objectContaining({ p_product: { business_details: { shade: 'Ruby Red', skinType: 'Dry' } } }));
+  });
+  it('loads the saved business-specific product details', async () => {
+    db.single.mockResolvedValue({ data: { ...db.product, business_details: { animalSpecies: 'Cattle', registrationNumber: 'REG-1' } }, error: null });
+    expect(await productsService.getById('product-id')).toMatchObject({ businessDetails: { animalSpecies: 'Cattle', registrationNumber: 'REG-1' } });
+  });
   it('saves products and batches together and retains existing batch IDs', async () => {
     const id = '00000000-0000-4000-8000-000000000001';
     await productsService.update('product-id', { barcode: undefined, brand: undefined, batches: [

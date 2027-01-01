@@ -6,9 +6,63 @@ A general point of sale built with React, TypeScript, and Supabase for retail sh
 
 The platform owner selects the business type during onboarding. Retail uses ordinary product sales; butcheries default to prices per kg with fractional stock; bars use table bills; liquor stores expose bottle details and age checks; cosmetics and veterinary shops emphasize brands, batches, and expiry dates. Age verification remains available for individually restricted products in every business type.
 
+Business types also have distinct working tools:
+
+| Business type | Selling workflow | Catalog and stock tools |
+| --- | --- | --- |
+| Retail | Scan an exact barcode or SKU and press Enter; sell single items or configured packs | Items per pack and reorder-stock filters |
+| Butchery | Enter gross weight and packaging tare, or enter a customer's budget to calculate net weight | Cut/preparation, storage instructions, weighted-stock filter, and a three-day batch expiry watch |
+| Liquor store | Choose individual bottles/cans or full cases; case quantities use the single-item price and stock units | Bottles per case, brand filter, bottle size, ABV, and product age verification |
+| Bar | Table board with live unpaid bill totals, empty tables, saved orders, and customer bills | Serving/portion descriptions alongside the drinks and food catalog |
+| Cosmetics | Search shades and skin/hair types; filter by brand | Separate SKUs for shade/size stock, beauty batch records, and a 30-day expiry watch |
+| Veterinary | Browse by animal species and search product registration references | Species, registration number, label storage instructions, medicine/feed batches, and a 30-day expiry watch |
+
+Shared accounting, staff permissions, shifts, inventory, purchasing, reports, and payment controls remain available. Pack stock is always counted as single items, and pack quantities pass through the same cart and database stock checks as individual sales. Budget sales round weight down to 0.001 unit so the calculated total does not exceed the budget. Expiry indicators use recorded batch dates and quantities; staff review affected stock using the inventory filters. They do not automatically remove stock or prevent checkout.
+
+Existing deployments must apply `supabase/migrations/20270101010000_business_workflow_details.sql` before publishing the updated frontend. It adds optional product attributes and extends the existing atomic product-save RPC while retaining tenant and role restrictions. Existing products, prices, batches, and sales are preserved. Configure pack sizes and specialty fields by editing products in the relevant business.
+
 Fresh installations start with general retail defaults and KSh settings. There is no automatic liquor-store profile or demo discount data. Initialize the base schema, create the root owner Auth account, and apply all tracked migrations using the setup sequence below.
 
 Deploy all Edge Functions, configure the email and payment secrets, and build the frontend using the new project URL and public anon key. The shared business profiles are bundled with the functions.
+
+### Butchery weighing scale connection
+
+The butchery selling screen includes an **ADLER weighing scale** panel. Open **Connect scale**, choose the connection, match the scale's communication settings, and select the device. The panel distinguishes disconnected, connected/waiting, stable, unstable, unconfirmed, overload, invalid output, and stale readings. Connection settings are saved on the POS computer; connecting still requires browser device permission. The integration does not calibrate the scale.
+
+- **RS-232:** Connect through the computer's serial port or a USB-to-RS-232 adapter. Set baud rate, data bits, parity, and stop bits to match the scale. **Reconnect permitted device** reopens a single previously authorised port; it will not guess between multiple devices.
+- **Bluetooth Classic:** Pair the scale in the operating system first, then choose **Bluetooth Classic (paired serial)** and its serial port.
+- **Bluetooth Low Energy:** Choose BLE and enter the manufacturer's service and weight notification characteristic UUIDs. Keep the default CR/LF/ETX framing to assemble fragmented notifications safely. Select one-record-per-notification framing only when the vendor confirms that guarantee. This adapter accepts text weight notifications, not vendor-specific binary Bluetooth packets.
+- **Ethernet:** Run the included local TCP connector on the same computer as the browser. Enter the scale's IP address and its documented TCP live-weight port; do not use a product-upload port unless it also provides live weight. The browser connects to the local connector, rather than opening a TCP socket directly to the scale.
+
+For Ethernet, use the repository's pinned Node.js 24 version. In Bash:
+
+```bash
+SCALE_HOST='<scale-ip-address>' SCALE_PORT='<live-weight-tcp-port>' npm run scale:bridge
+```
+
+In Windows PowerShell:
+
+```powershell
+$env:SCALE_HOST = '<scale-ip-address>'
+$env:SCALE_PORT = '<live-weight-tcp-port>'
+npm run scale:bridge
+```
+
+Replace the placeholders with the values configured on the scale. Select **Ethernet via local connector** in the POS and keep the default connector address `http://127.0.0.1:17860`. Allow local-network access if requested by the browser. Use a supported desktop Chrome/Brave browser for serial access, and HTTPS or localhost. BLE availability depends on browser and operating-system support.
+
+The connector listens only on `127.0.0.1`, permits the Jay POS production origins and localhost development origins, and reconnects to the configured scale after a dropped TCP connection. `SCALE_ALLOWED_ORIGINS` adds comma-separated website origins; `SCALE_BRIDGE_PORT` changes the local HTTP port. It cannot be reconfigured to connect to arbitrary network hosts from a webpage. For a scale that requires polling, set `SCALE_READ_COMMAND` to the vendor-documented read-weight command, with optional literal `\r`, `\n`, or `\xNN` escapes, and `SCALE_POLL_MS` to the polling interval (default 1000 ms, minimum 200 ms). No commands are sent by default.
+
+The connector reconnects after 30 seconds without incoming data, even if read commands are still being sent. `SCALE_IDLE_MS` adjusts that receive-only timeout (200–3,600,000 ms); increase it for a vendor-confirmed manual Print/Send mode. Blocked command writes time out rather than accumulating indefinitely. Escaped commands are sent as exact single-byte values, not UTF-8 expansions. Keep the connector running for Ethernet use; configure it as a supervised operating-system service for unattended startup/restart. Closing the terminal or shutting down the POS computer stops the connector. Restart the updated connector when upgrading the POS: older responses without connection/session and reading-revision metadata are rejected safely.
+
+The implemented text parser accepts complete weight records such as `ST,GS,+001.250kg` (stable gross), `US,NT,1.250kg` (unstable net), and an explicitly selected plain-text mode such as `1.250kg`. Serial/TCP records must end in CR, LF, or ETX. BLE uses the selected explicit framing mode; packet boundaries are never guessed. Oversized records are rejected and discarded through the next delimiter, rather than reinterpreting their truncated suffix as a weight. Units kg, g, lb, and oz are converted to the product's selling unit. Unrecognised, ambiguous multi-column, overload, zero, negative, and stale values cannot be captured for a sale. Plain records without a stability flag require the cashier to check the display and confirm stability.
+
+Select a weighed product and use **Use scale weight** to capture the reading. Explicit net readings clear and disable packaging tare so it is not subtracted twice. A captured reading must remain fresh, stable/confirmed, connected, and unchanged until **Add to cart**; otherwise the cashier must capture again or deliberately type a manual weight. The default timeout is five seconds and is configurable from 2–60 seconds. Manual weight and customer-budget selling remain available.
+
+Capture validity is tracked outside React rendering, including brief unstable/changed readings that return to the old weight within one serial chunk or Ethernet polling interval. Reconnection starts a new session and invalidates old captures. Freshness uses wall-clock and monotonic elapsed time to guard against clock changes and sleep/wake. Recoverable serial stream errors discard partial records and resume on a replacement readable stream; repeated failures stop safely. Serial/Bluetooth unplugging or fatal errors require **Connect scale** or **Reconnect permitted device**. Ethernet resumes polling automatically. A refreshed browser tab requires reconnecting device access.
+
+Reliability regression tests cover a simulated 24-hour shift (2,880 readings and 24 reconnects), 100 recoverable serial errors, 100 Ethernet outages, cancellation/setup races, bounded cleanup and command writes, fragmented Bluetooth records, clock changes, and local TCP recovery. Run `npm test -- src/lib/scaleConnection.test.ts src/lib/scaleProtocol.test.ts scripts/scale-bridge.test.mjs --maxWorkers=2`. These accelerated simulations do not establish physical-device accuracy or an uptime guarantee. Before rollout, verify zero/tare and certified reference weights, each intended connection, unplug/replug, idle periods, and sleep/wake on the actual counter computer.
+
+The ADLER TMA-30's actual live-weight record format, serial settings, Ethernet port/read command, and Bluetooth service identifiers must be matched to the physical unit. No undocumented ADLER command or factory setting is assumed. These paths are covered using simulated serial/Bluetooth devices and a local TCP scale; a physical ADLER scale has not been used for acceptance testing.
 
 ## 🚀 Features
 

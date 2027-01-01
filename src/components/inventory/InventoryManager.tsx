@@ -5,9 +5,12 @@ import { useApp } from '../../context/SupabaseAppContext';
 import { ProductModal } from './ProductModal';
 import { swalConfig } from '../../lib/sweetAlert';
 import { getBusinessProfile } from '../../lib/businessTypes';
+import { getExpiryStatus, getPackSize, getProductDetailLabels, matchesProductSearch } from '../../lib/businessWorkflow';
 
 export function InventoryManager() {
   const { state, dispatch } = useApp();
+  const businessProfile = getBusinessProfile(state.settings.businessType);
+  const [focus, setFocus] = useState('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [showProductModal, setShowProductModal] = useState(false);
@@ -16,13 +19,26 @@ export function InventoryManager() {
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
 
   const categories = ['All', ...Array.from(new Set(state.products.map((p: Product) => p.category)))];
+  const focusFilters = [
+    { id: 'all', label: 'All products' },
+    { id: 'low', label: 'Reorder stock' },
+    ...(businessProfile.weightBased ? [{ id: 'weighted', label: 'Sold by weight' }] : []),
+    ...(businessProfile.packSales ? [{ id: 'packs', label: state.settings.businessType === 'liquor_store' ? 'Case sales' : 'Pack sales' }] : []),
+    ...(businessProfile.expiryAlerts ? [{ id: 'expiring', label: `Batches due within ${businessProfile.expiryDays} days` }, { id: 'expired', label: 'Expired batches' }] : []),
+  ];
+  const matchesFocus = (product: Product, filter: string) => {
+    if (filter === 'low') return product.trackInventory !== false && product.stock <= product.minStock;
+    if (filter === 'weighted') return product.isWeightBased === true;
+    if (filter === 'packs') return getPackSize(product) > 1;
+    if (filter === 'expiring' || filter === 'expired') return getExpiryStatus(product, businessProfile.expiryDays) === filter;
+    return true;
+  };
 
   const filteredProducts = state.products
     .filter(product => {
-      const matchesSearch = product.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                           product.sku.toLowerCase().includes(searchTerm.toLowerCase());
+      const matchesSearch = matchesProductSearch(product, searchTerm);
       const matchesCategory = selectedCategory === 'All' || product.category === selectedCategory;
-      return matchesSearch && matchesCategory;
+      return matchesSearch && matchesCategory && matchesFocus(product, focus);
     })
     .sort((a, b) => {
       let aValue: string | number;
@@ -38,8 +54,8 @@ export function InventoryManager() {
           bValue = b.stock;
           break;
         case 'price':
-          aValue = a.price;
-          bValue = b.price;
+          aValue = a.isWeightBased ? a.pricePerUnit || 0 : a.price;
+          bValue = b.isWeightBased ? b.pricePerUnit || 0 : b.price;
           break;
         default:
           aValue = a.name.toLowerCase();
@@ -89,7 +105,7 @@ export function InventoryManager() {
       <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center space-y-4 lg:space-y-0">
         <div>
           <h1 className="text-2xl lg:text-3xl font-bold text-gray-900">Inventory Management</h1>
-          <p className="text-gray-600 mt-1">{getBusinessProfile(state.settings.businessType).inventoryDescription}</p>
+          <p className="text-gray-600 mt-1">{businessProfile.inventoryDescription}</p>
         </div>
         
         <button
@@ -152,6 +168,14 @@ export function InventoryManager() {
         </div>
       </div>
 
+      <section className="rounded-2xl border border-amber-200 bg-white p-4 sm:p-5" aria-label={`${businessProfile.label} stock tools`}>
+        <h2 className="font-bold text-gray-950">{businessProfile.label} stock tools</h2>
+        <div className="mt-3 flex flex-wrap gap-2">
+          {focusFilters.map(filter => <button key={filter.id} type="button" aria-pressed={focus === filter.id} onClick={() => setFocus(filter.id)} className={`rounded-xl border px-3 py-2 text-sm font-semibold ${focus === filter.id ? 'border-amber-600 bg-amber-50 text-amber-900' : 'border-gray-200 text-gray-600 hover:bg-gray-50'}`}>{filter.label} <span className="ml-1 rounded-full bg-gray-100 px-1.5 text-xs text-gray-700">{state.products.filter(product => matchesFocus(product, filter.id)).length}</span></button>)}
+        </div>
+        {businessProfile.expiryAlerts && <p className="mt-3 text-xs text-gray-500">Expiry alerts use recorded batch dates and quantities. Review the affected stock before selling; the stock tools do not automatically remove products.</p>}
+      </section>
+
       {/* Filters and Controls */}
       <div className="card p-4 lg:p-6">
         <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center space-y-4 lg:space-y-0 gap-4">
@@ -160,7 +184,8 @@ export function InventoryManager() {
               <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-5 w-5" />
               <input
                 type="text"
-                placeholder="Search products..."
+                placeholder={businessProfile.searchPlaceholder}
+                aria-label="Search inventory"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 className="input pl-10"
@@ -238,6 +263,8 @@ export function InventoryManager() {
                         <div className="ml-4 min-w-0">
                           <div className="text-sm font-semibold text-gray-900 truncate">{product.name}</div>
                           <div className="text-xs text-gray-500 truncate">{product.description}</div>
+                          {getProductDetailLabels(product, state.settings.businessType).map(detail => <div key={detail} className="text-xs text-gray-600">{detail}</div>)}
+                          {businessProfile.expiryAlerts && getExpiryStatus(product, businessProfile.expiryDays) && <div className="mt-1 text-xs font-semibold text-orange-800">{getExpiryStatus(product, businessProfile.expiryDays) === 'expired' ? 'Expired batch recorded' : 'Batch expiry approaching'}</div>}
                         </div>
                       </div>
                     </td>

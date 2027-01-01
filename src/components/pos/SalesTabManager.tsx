@@ -5,11 +5,15 @@ import { SalesTab } from '../../types';
 import { salesTabsService } from '../../lib/services';
 import { useAuth } from '../../context/AuthContext';
 import { swalConfig } from '../../lib/sweetAlert';
-import { getSaleLabel } from '../../lib/businessTypes';
+import { getBusinessProfile, getSaleLabel } from '../../lib/businessTypes';
+import { calculateSaleTotals } from '../../lib/saleTotals';
 
 export function SalesTabManager() {
   const { state, dispatch } = useApp();
   const saleLabel = getSaleLabel(state.settings.businessType);
+  const tableService = getBusinessProfile(state.settings.businessType).tables;
+  const openBills = state.salesTabs.filter(tab => (tab.id === state.activeSalesTab ? state.cart : tab.cart).length > 0);
+  const unpaidTotal = tableService ? openBills.reduce((total, tab) => total + calculateSaleTotals(tab.id === state.activeSalesTab ? state.cart : tab.cart, state.settings.taxRate).total, 0) : 0;
   const { user, profile } = useAuth();
   const isPrivileged = profile?.role === 'admin' || profile?.role === 'manager';
   const [showNewTable, setShowNewTable] = useState(false);
@@ -79,7 +83,7 @@ export function SalesTabManager() {
     const tab = state.salesTabs.find(entry => entry.id === tabId);
     if (!tab) return;
 
-    if (tab.cart.length > 0) {
+    if (getItemCount(tab) > 0) {
       if (!isPrivileged) {
         swalConfig.warning(`${tab.name} still has an unpaid bill. Complete payment or remove its items before closing the ${saleLabel.toLowerCase()}.`);
         return;
@@ -141,16 +145,24 @@ export function SalesTabManager() {
   };
 
   const getItemCount = (tab: SalesTab) => {
-    return tab.cart.reduce((sum, item) => sum + item.quantity, 0);
+    return (tab.id === state.activeSalesTab ? state.cart : tab.cart).reduce((sum, item) => sum + item.quantity, 0);
   };
 
   return (
-    <div className="flex w-full shrink-0 items-center border-b border-gray-200 bg-white lg:h-full lg:w-16 lg:flex-col lg:border-b-0 lg:border-r">
+    <div className={`flex w-full shrink-0 items-center border-b border-gray-200 bg-white lg:h-full lg:flex-col lg:border-b-0 lg:border-r ${tableService ? 'lg:w-52' : 'lg:w-16'}`}>
+      {tableService && (
+        <div className="hidden w-full border-b border-gray-100 p-4 lg:block">
+          <h2 className="font-bold text-gray-950">Table board</h2>
+          <p className="mt-1 text-xs text-gray-500">{openBills.length} unpaid · {state.salesTabs.length - openBills.length} empty</p>
+          <p className="mt-2 text-sm font-semibold text-amber-900">{state.settings.currency} {unpaidTotal.toFixed(2)} open bills</p>
+        </div>
+      )}
       {/* Scroll horizontally on phones, vertically on desktop. */}
-      <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto px-3 py-2 lg:w-full lg:flex-col lg:gap-1 lg:overflow-x-hidden lg:overflow-y-auto lg:px-0">
+      <div className={`flex min-w-0 flex-1 gap-2 overflow-x-auto px-3 py-2 lg:w-full lg:flex-col lg:overflow-x-hidden lg:overflow-y-auto ${tableService ? 'lg:gap-3 lg:px-3' : 'lg:gap-1 lg:px-0'}`}>
         {state.salesTabs.map((tab) => {
           const isActive = state.activeSalesTab === tab.id;
           const itemCount = getItemCount(tab);
+          const tabTotal = tableService ? calculateSaleTotals(isActive ? state.cart : tab.cart, state.settings.taxRate).total : 0;
           const ownerName = tab.userId
             ? state.users.find(account => account.id === tab.userId)?.name
             : undefined;
@@ -160,25 +172,26 @@ export function SalesTabManager() {
             : tab.name;
           
           return (
-            <div key={tab.id} className="group relative flex shrink-0 items-center rounded-lg bg-gray-100 lg:mx-auto lg:flex-col lg:bg-transparent">
+            <div key={tab.id} className={`group relative flex shrink-0 items-center rounded-lg bg-gray-100 lg:flex-col lg:bg-transparent ${tableService ? 'lg:w-full' : 'lg:mx-auto'}`}>
               <button
                 type="button"
                 onClick={() => switchTab(tab.id)}
                 aria-pressed={isActive}
                 aria-label={`Switch to ${displayName}${itemCount > 0 ? `, ${itemCount} items` : ', no items'}`}
                 title={`${displayName} · ${itemCount} items`}
-                className={`relative flex h-11 items-center justify-center rounded-lg px-3 text-xs font-medium transition-all lg:h-20 lg:w-12 lg:rounded-md lg:px-0 ${
+                className={`relative flex items-center justify-center rounded-lg px-3 text-xs font-medium transition-all ${tableService ? 'min-h-16 min-w-32 flex-col gap-1 py-3 lg:w-full lg:items-start lg:px-3' : 'h-11 lg:h-20 lg:w-12 lg:rounded-md lg:px-0'} ${
                   isActive
                     ? 'bg-amber-600 text-white shadow-lg'
                     : 'bg-gray-100 text-gray-700 hover:bg-gray-200 hover:shadow-md'
                 }`}
               >
                 {/* Rotate labels only in the desktop sidebar. */}
-                <div className="whitespace-nowrap lg:rotate-90">
-                  <span className="inline-block max-w-40 overflow-hidden text-ellipsis text-xs font-medium lg:max-w-[4.5rem]">
+                <div className={`whitespace-nowrap ${tableService ? '' : 'lg:rotate-90'}`}>
+                  <span className={`inline-block max-w-40 overflow-hidden text-ellipsis text-xs font-medium ${tableService ? '' : 'lg:max-w-[4.5rem]'}`}>
                     {displayName}
                   </span>
                 </div>
+                {tableService && <span className={`text-[11px] ${isActive ? 'text-amber-50' : 'text-gray-500'}`}>{itemCount > 0 ? `${state.settings.currency} ${tabTotal.toFixed(2)} · Unpaid` : 'Empty table'}</span>}
 
                 {/* Item Count Badge */}
                 {itemCount > 0 && (
@@ -213,15 +226,16 @@ export function SalesTabManager() {
       </div>
 
       {/* Add New Sale Button */}
-      <div className="shrink-0 border-l border-gray-100 p-2 lg:border-l-0 lg:border-t lg:p-1">
+      <div className={`shrink-0 border-l border-gray-100 p-2 lg:border-l-0 lg:border-t ${tableService ? 'lg:w-full lg:p-3' : 'lg:p-1'}`}>
         <button
           type="button"
           onClick={openNewTableDialog}
-          className="mx-auto flex h-11 w-11 items-center justify-center rounded-lg bg-green-600 text-white transition-colors hover:bg-green-700 lg:h-10 lg:w-12 lg:rounded-md"
+          className={`mx-auto flex h-11 items-center justify-center gap-2 rounded-lg bg-green-600 text-white transition-colors hover:bg-green-700 ${tableService ? 'w-11 lg:w-full' : 'w-11 lg:h-10 lg:w-12 lg:rounded-md'}`}
           title={`Open ${saleLabel.toLowerCase()}`}
           aria-label={`Open a new ${saleLabel.toLowerCase()} bill`}
         >
           <Plus className="h-4 w-4" />
+          {tableService && <span className="hidden text-sm font-semibold lg:inline">Open table</span>}
         </button>
       </div>
 

@@ -233,6 +233,22 @@ describe('cashier-only automatic confirmations', () => {
     expect(fixture.warning).toHaveBeenCalled();
   });
 
+  it('adds a full pack as its single-item quantity and price', () => {
+    fixture.cart = [];
+    terminalPart<ComponentProps<typeof ProductGrid>>(renderTerminal(), ProductGrid).props.onAddToCart(product, undefined, 12);
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: 'ADD_TO_CART', payload: expect.objectContaining({ quantity: 12, subtotal: 600, product }) });
+  });
+
+  it('merges a pack into an existing cart line and checks the whole pack against stock', () => {
+    fixture.cart[0].cashierId = 'signed-in-user';
+    terminalPart<ComponentProps<typeof ProductGrid>>(renderTerminal(), ProductGrid).props.onAddToCart(product, undefined, 12);
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: 'UPDATE_CART_ITEM', payload: { index: 0, item: expect.objectContaining({ quantity: 13, subtotal: 650 }) } });
+    fixture.dispatch.mockClear();
+    terminalPart<ComponentProps<typeof ProductGrid>>(renderTerminal(), ProductGrid).props.onAddToCart({ ...product, stock: 10 }, undefined, 12);
+    expect(fixture.dispatch).not.toHaveBeenCalled();
+    expect(fixture.warning).toHaveBeenCalled();
+  });
+
   it('keeps the cart and never records a sale if the shift is closed at payment', async () => {
     fixture.getShift.mockResolvedValue(null);
     button(renderCheckout(), 'Confirm order & continue to payment').props.onClick();
@@ -276,7 +292,7 @@ describe('cashier-only automatic confirmations', () => {
     fixture.profile = firstCashier;
     fixture.cart = [];
 
-    terminalPart<ComponentProps<typeof ProductGrid>>(renderTerminal(), ProductGrid).props.onAddToCart(product);
+    terminalPart<ComponentProps<typeof ProductGrid>>(renderTerminal(), ProductGrid).props.onAddToCart(product, undefined, 12);
     terminalPart<ComponentProps<typeof CashierPinModal>>(renderTerminal(), CashierPinModal).props.onSuccess(secondCashier.id);
 
     // Simulate account reset clearing activeSalesTab while loading the second cashier's data
@@ -303,6 +319,7 @@ describe('cashier-only automatic confirmations', () => {
         product,
         cashierId: secondCashier.id,
         cashierName: secondCashier.name,
+        quantity: 12,
       }),
     });
   });
