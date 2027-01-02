@@ -22,6 +22,8 @@
     "scale:bridge": "node scripts/scale-bridge.mjs"
   },
   "dependencies": {
+    "@iconify-icons/ph": "^2.0.0",
+    "@iconify/react": "^6.0.5",
     "@supabase/supabase-js": "^2.50.5",
     "date-fns": "^2.30.0",
     "jspdf": "^4.2.1",

@@ -1,8 +1,24 @@
-import { useState } from 'react';
-import { ArrowUpRight, Eye, EyeOff, Lock, Mail, Phone, Store, Users } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Icon } from '@iconify/react/offline';
+import arrowRight from '@iconify-icons/ph/arrow-right';
+import arrowUpRight from '@iconify-icons/ph/arrow-up-right';
+import eye from '@iconify-icons/ph/eye';
+import eyeSlash from '@iconify-icons/ph/eye-slash';
+import lockSimple from '@iconify-icons/ph/lock-simple';
+import envelopeSimple from '@iconify-icons/ph/envelope-simple';
+import phoneIcon from '@iconify-icons/ph/phone';
+import storefront from '@iconify-icons/ph/storefront-duotone';
+import shieldCheck from '@iconify-icons/ph/shield-check';
+import check from '@iconify-icons/ph/check';
+import sparkle from '@iconify-icons/ph/sparkle';
+import receipt from '@iconify-icons/ph/receipt-duotone';
+import packageIcon from '@iconify-icons/ph/package-duotone';
+import chartBar from '@iconify-icons/ph/chart-bar-duotone';
+import starFill from '@iconify-icons/ph/star-fill';
 import { WhatsAppIcon } from '../icons/WhatsAppIcon';
 import { useAuth } from '../../context/AuthContext';
 import { PasswordResetPage } from './PasswordResetPage';
+import './login.css';
 
 type LoginMode = 'cashier' | 'admin';
 
@@ -30,6 +46,17 @@ export function LoginPage({ onBack }: { onBack?: () => void }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [emailOtp, setEmailOtp] = useState('');
+
+  useEffect(() => {
+    const themeColor = document.querySelector('meta[name="theme-color"]');
+    const previousColor = themeColor?.getAttribute('content');
+    themeColor?.setAttribute('content', '#fdf9f3');
+    return () => {
+      if (previousColor !== null && previousColor !== undefined) {
+        themeColor?.setAttribute('content', previousColor);
+      }
+    };
+  }, []);
 
   const resendOtp = async () => {
     setOtpSending(true);
@@ -66,134 +93,168 @@ export function LoginPage({ onBack }: { onBack?: () => void }) {
     return <PasswordResetPage initialEmail={email} onBack={resetEmail => { setEmail(resetEmail); setPassword(''); setShowPassword(false); setPasswordResetOpen(false); }} />;
   }
 
+  const busy = loading || otpSending;
+
   return (
-    <div className="min-h-screen bg-gradient-to-br from-stone-50 via-amber-50 to-orange-50 flex items-center justify-center p-4">
-      <div className="w-full max-w-md animate-fade-in">
-        {onBack && <button type="button" onClick={onBack} className="mb-6 rounded-lg px-2 py-2 text-sm font-semibold text-stone-600 hover:text-amber-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-700">← Back to home</button>}
-        <div className="text-center mb-6">
-          <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl mb-4 shadow-lg" style={{ background: 'linear-gradient(135deg, var(--brand-wine), var(--brand-wine-dark))' }}>
-            <Store className="h-8 w-8 text-white" />
+    <div className="login-page">
+      <div className="login-grain" aria-hidden="true" />
+      <div className="login-orb login-orb-coral" aria-hidden="true" />
+      <div className="login-orb login-orb-teal" aria-hidden="true" />
+      <header className="login-header login-container">
+        <a href="/" className="login-brand" aria-label="Jay POS Ltd home">
+          <span className="login-brand-mark"><Icon icon={storefront} aria-hidden="true" /></span>
+          <span>jay<span className="login-brand-pos">pos</span><span className="login-brand-dot">.</span><small>by Jay POS Ltd</small></span>
+        </a>
+        {onBack && <button type="button" onClick={onBack} className="login-back">← Back to home</button>}
+      </header>
+
+      <main className="login-main login-container">
+        <section className="login-intro" aria-labelledby="login-intro-title">
+          <span className="login-eyebrow"><span /> A little simpler. A lot more you.</span>
+          <h2 id="login-intro-title">Good days start<br />with a <span className="login-underlined">little ease.
+            <svg viewBox="0 0 360 24" fill="none" aria-hidden="true"><path d="M5 14C80 1 225 2 354 10M35 21C126 11 241 11 321 17" stroke="currentColor" strokeWidth="5" strokeLinecap="round" /></svg>
+          </span></h2>
+          <p className="login-intro-copy">Your counter, your team, your next big thing. Bring it all together in one happy place.</p>
+          <div className="login-benefits">
+            <span><Icon icon={check} aria-hidden="true" /> Easy at the counter</span>
+            <span><Icon icon={check} aria-hidden="true" /> Clear behind the scenes</span>
           </div>
-          <h1 className="text-2xl font-bold text-gray-900 mb-2">Jay POS Ltd</h1>
-          <p className="text-gray-600">{mode === 'cashier' ? 'Cashier sign-in' : 'Administrator sign-in'}</p>
-        </div>
-
-        <div className="card p-8 shadow-lg border-0">
-          <div className="mb-6 grid grid-cols-2 gap-2 rounded-xl bg-gray-100 p-1">
-            <button type="button" onClick={() => { if (loginOtpRequired) void handleDifferentAccount(); setMode('cashier'); }} aria-pressed={mode === 'cashier'} className={`rounded-lg px-3 py-2 text-sm font-semibold ${mode === 'cashier' ? 'bg-white text-amber-900 shadow-sm' : 'text-gray-600'}`}>
-              Cashier PIN
-            </button>
-            <button type="button" onClick={() => setMode('admin')} aria-pressed={mode === 'admin'} className={`rounded-lg px-3 py-2 text-sm font-semibold ${mode === 'admin' ? 'bg-white text-amber-900 shadow-sm' : 'text-gray-600'}`}>
-              Admin / manager
-            </button>
+          <div className="login-steps" aria-label="Your day with Jay POS">
+            <div><span className="login-step-icon login-step-coral"><Icon icon={receipt} aria-hidden="true" /></span><h3>Ring it up.</h3><p>Make every sale<br />feel simple.</p></div>
+            <div><span className="login-step-icon login-step-teal"><Icon icon={packageIcon} aria-hidden="true" /></span><h3>Stay in sync.</h3><p>A little clarity<br />for your stock.</p></div>
+            <div><span className="login-step-icon login-step-gold"><Icon icon={chartBar} aria-hidden="true" /></span><h3>See it clearly.</h3><p>Your business,<br />at a glance.</p></div>
           </div>
+          <div className="login-community">
+            <div className="login-avatars" aria-hidden="true"><span>R</span><span>B</span><span>C</span><span>V</span></div>
+            <div><span className="login-stars" aria-hidden="true">{[0, 1, 2, 3, 4].map(star => <Icon key={star} icon={starFill} />)}</span><p>Here’s to five-star business days.<br /><strong>Made for your kind of everyday.</strong></p></div>
+          </div>
+          <span className="login-doodle" aria-hidden="true"><Icon icon={sparkle} /></span>
+        </section>
 
-          <form onSubmit={handleSubmit} className="space-y-5">
-            {mode === 'cashier' ? (
-              <>
-                <div>
-                  <label htmlFor="cashier-phone" className="mb-2 block text-sm font-semibold text-gray-700">Phone number</label>
-                  <div className="relative">
-                    <Phone className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
-                    <input id="cashier-phone" type="tel" autoComplete="tel" required value={phone} onChange={event => setPhone(event.target.value)} className="input h-11 pl-10" placeholder="0712 345 678" />
-                  </div>
-                </div>
-                <div>
-                  <label htmlFor="cashier-login-pin" className="mb-2 block text-sm font-semibold text-gray-700">Six-digit PIN</label>
-                  <div className="relative">
-                    <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
-                    <input id="cashier-login-pin" type="password" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required value={pin} onChange={event => setPin(event.target.value.replace(/\D/g, '').slice(0, 6))} className="input h-11 pl-10 text-center tracking-[0.5em]" />
-                  </div>
-                </div>
-                <p className="text-xs text-gray-500">Your administrator creates your cashier account and PIN.</p>
-              </>
-            ) : (
-              <>
-                <div>
-                  <label htmlFor="admin-email" className="mb-2 block text-sm font-semibold text-gray-700">Account email</label>
-                  <div className="relative">
-                    <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
-                    <input id="admin-email" type="email" autoComplete="username" required readOnly={loginOtpRequired} value={email} onChange={event => setEmail(event.target.value)} className={`input h-11 pl-10 ${loginOtpRequired ? 'bg-gray-100' : ''}`} placeholder="Enter your email" />
-                  </div>
-                </div>
-                {loginOtpRequired ? (
-                  <>
-                    <p role="status" className="rounded-xl bg-emerald-50 px-3 py-2.5 text-sm text-emerald-800">A one-time code was sent to {loginOtpEmail}. Enter it to finish signing in.</p>
-                    <div>
-                      <label htmlFor="admin-email-otp" className="mb-2 block text-sm font-semibold text-gray-700">Email verification code</label>
-                      <div className="relative">
-                        <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
-                        <input id="admin-email-otp" type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required value={emailOtp} onChange={event => setEmailOtp(event.target.value.replace(/\D/g, '').slice(0, 6))} className="input h-11 pl-10 text-center tracking-[0.5em]" placeholder="Six-digit code" />
-                      </div>
-                    </div>
-                  </>
-                ) : (
-                  <div>
-                    <label htmlFor="admin-password" className="mb-2 block text-sm font-semibold text-gray-700">Account password</label>
-                    <div className="relative">
-                      <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
-                      <input id="admin-password" type={showPassword ? 'text' : 'password'} autoComplete="current-password" required value={password} onChange={event => setPassword(event.target.value)} className="input h-11 pl-10 pr-12" placeholder="Enter your password" />
-                      <button type="button" onClick={() => setShowPassword(value => !value)} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600" aria-label={showPassword ? 'Hide password' : 'Show password'}>
-                        {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </>
-            )}
-
-            <button type="submit" disabled={loading || otpSending || (mode === 'cashier' && pin.length !== 6) || (mode === 'admin' && loginOtpRequired && emailOtp.length !== 6)} className="btn btn-primary h-11 w-full font-semibold shadow-md disabled:cursor-not-allowed disabled:opacity-50">
-              {loading || otpSending ? 'Please wait…' : mode === 'cashier' ? 'Sign in with PIN' : loginOtpRequired ? 'Verify code and sign in' : 'Continue with password'}
-            </button>
-          </form>
-
-          {mode === 'admin' && !loginOtpRequired && (
-            <div className="mt-3 text-right">
-              <button type="button" onClick={() => { setPassword(''); setPasswordResetOpen(true); }} disabled={loading || otpSending} className="text-sm font-semibold text-amber-800 hover:text-amber-900 disabled:cursor-not-allowed disabled:opacity-50">
-                Forgot password?
+        <div className="login-form-column">
+          <section className="login-card" aria-labelledby="login-title">
+            <div className="login-card-heading">
+              <span className="login-welcome-icon"><Icon icon={storefront} aria-hidden="true" /><span aria-hidden="true">✦</span></span>
+              <span className="login-welcome-label">YOUR EVERYDAY, SIMPLIFIED</span>
+              <h1 id="login-title">Welcome back<span>.</span></h1>
+              <p>{loginOtpRequired && mode === 'admin' ? 'One little check, then you’re in.' : 'A fresh day. Let’s make it a good one.'}</p>
+            </div>
+            <div className="login-modes" role="group" aria-label="Sign-in method">
+              <button type="button" disabled={busy} onClick={() => { if (loginOtpRequired) void handleDifferentAccount(); setMode('cashier'); }} aria-pressed={mode === 'cashier'}>
+                Cashier PIN
+              </button>
+              <button type="button" disabled={busy} onClick={() => setMode('admin')} aria-pressed={mode === 'admin'}>
+                Admin / manager
               </button>
             </div>
-          )}
 
-          {mode === 'admin' && loginOtpRequired && (
-            <div className="mt-3 flex justify-between text-sm">
-              <button type="button" onClick={() => void handleDifferentAccount()} className="font-semibold text-gray-600 hover:text-gray-900">Use a different account</button>
-              <button type="button" onClick={() => void resendOtp()} disabled={otpSending} className="font-semibold text-amber-800 hover:text-amber-900 disabled:opacity-50">Resend code</button>
-            </div>
-          )}
+            <form onSubmit={handleSubmit} className="login-form" aria-busy={busy}>
+              {mode === 'cashier' ? (
+                <>
+                  <div>
+                    <label htmlFor="cashier-phone">Phone number</label>
+                    <div className="login-input-wrap">
+                      <Icon icon={phoneIcon} aria-hidden="true" />
+                      <input id="cashier-phone" type="tel" inputMode="tel" autoComplete="tel" required disabled={busy} value={phone} onChange={event => setPhone(event.target.value)} placeholder="0712 345 678" enterKeyHint="next" />
+                    </div>
+                  </div>
+                  <div>
+                    <label htmlFor="cashier-login-pin">Six-digit PIN</label>
+                    <div className="login-input-wrap">
+                      <Icon icon={lockSimple} aria-hidden="true" />
+                      <input id="cashier-login-pin" type="password" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required disabled={busy} value={pin} onChange={event => setPin(event.target.value.replace(/\D/g, '').slice(0, 6))} className="login-code-input" aria-describedby="cashier-pin-help" placeholder="••••••" enterKeyHint="go" />
+                    </div>
+                  </div>
+                  <p id="cashier-pin-help" className="login-field-help">Your administrator creates your cashier account and PIN.</p>
+                </>
+              ) : (
+                <>
+                  <div>
+                    <label htmlFor="admin-email">Account email</label>
+                    <div className="login-input-wrap">
+                      <Icon icon={envelopeSimple} aria-hidden="true" />
+                      <input id="admin-email" type="email" inputMode="email" autoComplete="username" autoCapitalize="none" spellCheck={false} required disabled={busy} readOnly={loginOtpRequired} value={email} onChange={event => setEmail(event.target.value)} placeholder="you@yourbusiness.com" enterKeyHint="next" />
+                    </div>
+                  </div>
+                  {loginOtpRequired ? (
+                    <>
+                      <p role="status" className="login-notice" id="login-otp-help">A one-time code was sent to {loginOtpEmail}. Enter it to finish signing in.</p>
+                      <div>
+                        <label htmlFor="admin-email-otp">Email verification code</label>
+                        <div className="login-input-wrap">
+                          <Icon icon={lockSimple} aria-hidden="true" />
+                          <input id="admin-email-otp" type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required disabled={busy} value={emailOtp} onChange={event => setEmailOtp(event.target.value.replace(/\D/g, '').slice(0, 6))} className="login-code-input" aria-describedby="login-otp-help" placeholder="Six-digit code" enterKeyHint="go" />
+                        </div>
+                      </div>
+                    </>
+                  ) : (
+                    <div>
+                      <label htmlFor="admin-password">Account password</label>
+                      <div className="login-input-wrap">
+                        <Icon icon={lockSimple} aria-hidden="true" />
+                        <input id="admin-password" type={showPassword ? 'text' : 'password'} autoComplete="current-password" required disabled={busy} value={password} onChange={event => setPassword(event.target.value)} placeholder="Enter your password" enterKeyHint="go" />
+                        <button type="button" disabled={busy} onClick={() => setShowPassword(value => !value)} className="login-password-toggle" aria-label={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword}>
+                          <Icon icon={showPassword ? eyeSlash : eye} aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
 
-          <section className="relative mt-7 overflow-hidden rounded-2xl border border-amber-200 bg-gradient-to-br from-white via-amber-50 to-orange-50 p-5 shadow-sm sm:p-6" aria-labelledby="business-onboarding-title">
-            <div aria-hidden="true" className="absolute -right-9 -top-10 h-28 w-28 rounded-full bg-amber-100/70" />
-            <div className="relative">
-              <div className="flex items-center gap-3">
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-amber-800 shadow-sm ring-1 ring-amber-100">
-                  <Store className="h-5 w-5" />
-                </span>
-                <div className="min-w-0">
-                  <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-amber-800">For business owners</p>
-                  <h2 id="business-onboarding-title" className="mt-0.5 text-base font-bold text-gray-950">Bring your store online</h2>
-                </div>
+              <button type="submit" disabled={busy || (mode === 'cashier' && pin.length !== 6) || (mode === 'admin' && loginOtpRequired && emailOtp.length !== 6)} className="login-submit">
+                <span>{busy ? 'Please wait…' : mode === 'cashier' ? 'Sign in with PIN' : loginOtpRequired ? 'Verify code and sign in' : 'Continue with password'}</span>
+                <Icon icon={arrowRight} aria-hidden="true" />
+              </button>
+            </form>
+
+            {mode === 'admin' && !loginOtpRequired && (
+              <div className="login-account-actions login-forgot">
+                <button type="button" onClick={() => { setPassword(''); setPasswordResetOpen(true); }} disabled={busy}>
+                  Forgot password?
+                </button>
               </div>
-              <p className="mt-3 text-left text-sm leading-5 text-gray-600">Request a business account. Our team will guide you through setup on WhatsApp.</p>
+            )}
+
+            {mode === 'admin' && loginOtpRequired && (
+              <div className="login-account-actions">
+                <button type="button" disabled={busy} onClick={() => void handleDifferentAccount()}>Use a different account</button>
+                <button type="button" onClick={() => void resendOtp()} disabled={busy}>Resend code</button>
+              </div>
+            )}
+
+            <p className="login-security-note"><Icon icon={shieldCheck} aria-hidden="true" /> Your business is in good hands.</p>
+          </section>
+          <section className="login-onboarding" aria-labelledby="business-onboarding-title">
+            <div className="login-cta-blob" aria-hidden="true" />
+            <span className="login-onboarding-icon"><Icon icon={sparkle} aria-hidden="true" /></span>
+            <div>
+              <h2 id="business-onboarding-title">New here? Let’s grow together.</h2>
+              <p>Our team will help your business feel right at home.</p>
               <a
                 href={ONBOARDING_WHATSAPP_URL}
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label="Request business onboarding on WhatsApp"
-                className="btn group mt-4 flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 font-semibold text-white shadow-sm transition hover:bg-emerald-800 hover:shadow-md focus:ring-2 focus:ring-emerald-600 focus:ring-offset-2"
+                className="login-onboarding-link"
               >
-                <WhatsAppIcon className="h-5 w-5 shrink-0" />
+                <WhatsAppIcon className="login-whatsapp-icon" />
                 <span>Request business onboarding</span>
-                <ArrowUpRight className="h-4 w-4 opacity-80 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
+                <Icon icon={arrowUpRight} aria-hidden="true" />
               </a>
-              <div className="mt-3 flex items-start gap-2 border-t border-amber-200/80 pt-3 text-left text-xs leading-4 text-gray-500">
-                <Users className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-800" />
-                <span>Your manager can create staff accounts after setup.</span>
-              </div>
             </div>
           </section>
         </div>
-      </div>
+      </main>
+      <footer className="login-footer login-container">
+        <p>Small shops. Big possibilities.</p>
+        <div className="login-marquee" aria-label="For retail shops, butcheries, liquor stores, bars, cosmetics shops, and veterinary shops">
+          <div className="login-marquee-track" aria-hidden="true">
+            {[0, 1].map(copy => <div className="login-marquee-group" key={copy}>{['Retail shops', 'Butcheries', 'Liquor stores', 'Bars', 'Cosmetics', 'Veterinary shops'].map(business => <span key={business}><Icon icon={storefront} />{business}</span>)}</div>)}
+          </div>
+        </div>
+        <div className="login-footer-bottom"><span>© {new Date().getFullYear()} Jay POS Ltd</span><span>Made for the way you do business <span aria-hidden="true">✳</span></span></div>
+      </footer>
     </div>
   );
 }
