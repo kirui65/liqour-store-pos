@@ -43,7 +43,7 @@ export function LandingPage() {
         <div className="landing-container landing-nav-inner">
           <Brand />
           <nav aria-label="Main navigation" className="landing-nav-links"><SectionButton section="features">The platform <ChevronDown size={13} /></SectionButton><SectionButton section="businesses">Built for your business</SectionButton><SectionButton section="team">Why Jay POS?</SectionButton></nav>
-          <div className="landing-nav-actions"><a href="/login" className="landing-signin">Sign in <ArrowUpRight size={15} /></a><a href={onboardingUrl} target="_blank" rel="noreferrer" className="landing-button landing-button-outline landing-contact">Contact sales</a><SectionButton section="get-started" className="landing-button landing-button-primary landing-nav-start">Get started <ArrowRight size={16} /></SectionButton><button type="button" className="landing-menu-toggle" aria-label={menuOpen ? 'Close navigation' : 'Open navigation'} aria-expanded={menuOpen} aria-controls="landing-mobile-nav" onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X size={22} /> : <Menu size={22} />}</button></div>
+          <div className="landing-nav-actions"><a href="/login" className="landing-signin">Sign in <ArrowUpRight size={15} /></a><a href={onboardingUrl} target="_blank" rel="noreferrer" className="landing-button landing-button-outline landing-contact">Contact sales</a><SectionButton section="get-started" className="landing-button landing-button-primary landing-nav-start">Get your business onboarded <ArrowRight size={16} /></SectionButton><button type="button" className="landing-menu-toggle" aria-label={menuOpen ? 'Close navigation' : 'Open navigation'} aria-expanded={menuOpen} aria-controls="landing-mobile-nav" onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X size={22} /> : <Menu size={22} />}</button></div>
         </div>
         {menuOpen && <nav id="landing-mobile-nav" className="landing-mobile-nav" aria-label="Mobile navigation"><SectionButton section="features" onNavigate={() => setMenuOpen(false)}>The platform</SectionButton><SectionButton section="businesses" onNavigate={() => setMenuOpen(false)}>Built for your business</SectionButton><SectionButton section="team" onNavigate={() => setMenuOpen(false)}>Why Jay POS?</SectionButton><a href={onboardingUrl} target="_blank" rel="noreferrer" onClick={() => setMenuOpen(false)}>Contact sales <ArrowUpRight size={16} /></a></nav>}
       </header>
@@ -53,7 +53,7 @@ export function LandingPage() {
           <p className="landing-eyebrow landing-hero-eyebrow"><span className="landing-new-badge">A brighter way to POS</span> Built for everyday business <Sparkles size={14} /></p>
           <h1 id="landing-title">Big possibilities.<br /><span>One happy workspace.</span></h1>
           <p className="landing-intro">Your sales, stock, and people. Finally together.<br className="landing-desktop-break" /> Meet the point of sale that makes room for your next big thing.</p>
-          <a className="landing-button landing-button-primary landing-hero-button" href={onboardingUrl} target="_blank" rel="noreferrer">Let’s get started <ArrowRight size={18} /></a>
+          <a className="landing-button landing-button-primary landing-hero-button" href={onboardingUrl} target="_blank" rel="noreferrer">Get your business onboarded <ArrowRight size={18} /></a>
           <p className="landing-hero-note"><Check size={14} /> Personal setup support <span>·</span> Built around your business</p>
 
           <div id="businesses" className="landing-business-picker">
