@@ -209,6 +209,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         businessId: membership?.active && !isPlatformOwner ? membership.business_id : undefined,
         businessName,
         isPlatformOwner,
+        isDemo: data.is_demo === true,
         permissions: data.permissions || [],
         active: true,
         lastLogin: data.last_login ? new Date(data.last_login) : undefined,

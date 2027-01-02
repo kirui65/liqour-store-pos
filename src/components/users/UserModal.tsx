@@ -100,6 +100,7 @@ export function UserModal({ isOpen, onClose, onSaved, user, callerRole = 'admin'
         const updatedUser = await usersService.update(user.id, {
           businessId: user.businessId,
           businessName: user.businessName,
+          isDemo: user.isDemo,
           username: formData.username,
           name: formData.name,
           email: formData.email,

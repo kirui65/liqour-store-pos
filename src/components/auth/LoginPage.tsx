@@ -10,7 +10,7 @@ const ONBOARDING_WHATSAPP_URL = `https://wa.me/254725510204?text=${encodeURIComp
   'Hello, I am interested in onboarding my business to Jay POS Ltd. Please share the next steps.'
 )}`;
 
-export function LoginPage() {
+export function LoginPage({ onBack }: { onBack?: () => void }) {
   const {
     signIn,
     signInWithPin,
@@ -69,6 +69,7 @@ export function LoginPage() {
   return (
     <div className="min-h-screen bg-gradient-to-br from-stone-50 via-amber-50 to-orange-50 flex items-center justify-center p-4">
       <div className="w-full max-w-md animate-fade-in">
+        {onBack && <button type="button" onClick={onBack} className="mb-6 rounded-lg px-2 py-2 text-sm font-semibold text-stone-600 hover:text-amber-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-700">← Back to home</button>}
         <div className="text-center mb-6">
           <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl mb-4 shadow-lg" style={{ background: 'linear-gradient(135deg, var(--brand-wine), var(--brand-wine-dark))' }}>
             <Store className="h-8 w-8 text-white" />

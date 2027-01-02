@@ -327,6 +327,7 @@ export interface User {
   businessId?: string;
   businessName?: string;
   isPlatformOwner?: boolean;
+  isDemo?: boolean;
   permissions: string[];
   active: boolean;
   lastLogin?: Date;

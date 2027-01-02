@@ -6,6 +6,8 @@ import { AppProvider, useApp } from './context/SupabaseAppContext';
 import { LoginPage } from './components/auth/LoginPage';
 import { Header } from './components/layout/Header';
 import { supabase } from './lib/supabase';
+import { watchIdleSession } from './lib/idleSession';
+import { LandingPage } from './components/landing/LandingPage';
 const POSTerminal = lazy(() => import('./components/pos/POSTerminal').then(module => ({ default: module.POSTerminal })));
 const TransactionsManager = lazy(() => import('./components/transactions/TransactionsManager').then(module => ({ default: module.TransactionsManager })));
 const InventoryManager = lazy(() => import('./components/inventory/InventoryManager').then(module => ({ default: module.InventoryManager })));
@@ -43,6 +45,7 @@ function AppContent() {
   const { user, profile, loading } = useAuth();
   const { state, refreshData } = useApp();
   const [currentView, setCurrentView] = useState('pos');
+  const [showLogin, setShowLogin] = useState(() => window.location.hash === '#login');
   const [passwordSetupRequired, setPasswordSetupRequired] = useState(() => new URLSearchParams(window.location.search).get('password_setup') === '1');
   const userId = user?.id;
   const [lockedUserId, setLockedUserId] = useState<string | null>(() => sessionStorage.getItem(SESSION_LOCK_STORAGE_KEY));
@@ -65,6 +68,12 @@ function AppContent() {
   useEffect(() => { void refreshData(); }, [activeView, refreshData]);
 
   useEffect(() => {
+    const syncEntryPage = () => setShowLogin(window.location.hash === '#login');
+    window.addEventListener('hashchange', syncEntryPage);
+    return () => window.removeEventListener('hashchange', syncEntryPage);
+  }, []);
+
+  useEffect(() => {
     if (loading) return;
     if (!userId || (lockedUserId && lockedUserId !== userId)) {
       sessionStorage.removeItem(SESSION_LOCK_STORAGE_KEY);
@@ -74,25 +83,10 @@ function AppContent() {
 
   useEffect(() => {
     if (!userId || loading || sessionLocked) return;
-    let timeoutId: number;
-    const resetIdleTimer = () => {
-      window.clearTimeout(timeoutId);
-      timeoutId = window.setTimeout(() => {
-        sessionStorage.setItem(SESSION_LOCK_STORAGE_KEY, userId);
-        setLockedUserId(userId);
-      }, 2 * 60 * 1000);
-    };
-
-    resetIdleTimer();
-    window.addEventListener('pointerdown', resetIdleTimer);
-    window.addEventListener('keydown', resetIdleTimer);
-    window.addEventListener('touchstart', resetIdleTimer);
-    return () => {
-      window.clearTimeout(timeoutId);
-      window.removeEventListener('pointerdown', resetIdleTimer);
-      window.removeEventListener('keydown', resetIdleTimer);
-      window.removeEventListener('touchstart', resetIdleTimer);
-    };
+    return watchIdleSession(() => {
+      sessionStorage.setItem(SESSION_LOCK_STORAGE_KEY, userId);
+      setLockedUserId(userId);
+    });
   }, [userId, loading, sessionLocked]);
 
   if (passwordSetupRequired) return <PasswordSetupScreen onComplete={() => setPasswordSetupRequired(false)} />;
@@ -108,7 +102,7 @@ function AppContent() {
 
   // Show login page if no user is authenticated
   if (!user) {
-    return <LoginPage />;
+    return showLogin ? <LoginPage onBack={() => { window.location.hash = 'home'; }} /> : <LandingPage />;
   }
 
   if (sessionLocked && profile?.isPlatformOwner) {

@@ -1,6 +1,7 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { AlertCircle, Banknote, Building2, KeyRound, LogOut, Mail, Plus, Power, ShieldCheck, Smartphone, Store, UserRound, UserRoundPlus, Users, X } from 'lucide-react';
 import { ManualPaymentDialog } from './ManualPaymentDialog';
+import { DemoControls } from './DemoControls';
 import { MANUAL_PAYMENT_METHODS } from '../../../supabase/functions/_shared/businessBilling';
 import type { ManualPaymentMethod } from '../../../supabase/functions/_shared/businessBilling';
 import { useAuth } from '../../context/AuthContext';
@@ -22,6 +23,7 @@ const ONBOARDING_FEE_KES = 2500;
 const MONTHLY_FEE_KES = 1700;
 
 interface BusinessRow {
+  is_demo: boolean;
   business_type?: string;
   id: string;
   name: string;
@@ -570,6 +572,7 @@ export function BusinessOnboardingManager() {
                       </button>
                     </div>
                     <div className="flex flex-wrap gap-2 pl-[3.25rem]">
+                      <DemoControls kind="business" id={business.id} name={business.name} isDemo={business.is_demo === true} onChanged={loadBusinesses} />
                       <button onClick={() => openPaymentDialog(business)} className="inline-flex min-h-9 items-center gap-2 rounded-lg bg-amber-700 px-3 py-2 text-xs font-semibold text-white transition hover:bg-amber-800"><Smartphone className="h-4 w-4" /> Collect with Lipwa</button>
                       <button onClick={() => { setError(''); setManualPaymentBusiness(business); }} className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900 transition hover:bg-amber-100"><Banknote className="h-4 w-4" /> Record payment received</button>
                       <button onClick={() => setLipwaConnectionTarget({ scope: 'business', businessId: business.id, businessName: business.name })} className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"><KeyRound className="h-4 w-4" /> Lipwa POS setup</button>
@@ -633,7 +636,7 @@ export function BusinessOnboardingManager() {
         <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
           <div className="border-b border-slate-100 p-5 sm:p-6">
             <h2 className="text-lg font-bold text-slate-950">All staff accounts</h2>
-            <p className="mt-1 text-sm text-slate-500">{staffAccounts.filter(account => !account.isPlatformOwner).length} accounts across all businesses. Edit a staff profile, role, or access status.</p>
+            <p className="mt-1 text-sm text-slate-500">{staffAccounts.filter(account => !account.isPlatformOwner).length} accounts across all businesses. Edit access, or mark test accounts as demos before deleting them. Accounts with business history stay protected.</p>
           </div>
           <div className="overflow-x-auto">
             <table className="min-w-full divide-y divide-slate-100 text-left">
@@ -660,6 +663,7 @@ export function BusinessOnboardingManager() {
                     <td className="px-5 py-4"><span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${account.active ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>{account.active ? 'Active' : 'Inactive'}</span></td>
                     <td className="px-5 py-4 text-right">
                       <button onClick={() => setEditingStaff(account)} className="rounded-lg px-3 py-2 text-sm font-semibold text-amber-800 hover:bg-amber-50">Edit account</button>
+                      <DemoControls kind="account" id={account.id} name={account.name} isDemo={account.isDemo === true} onChanged={loadBusinesses} />
                     </td>
                   </tr>
                 ))}

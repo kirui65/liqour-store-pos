@@ -62,6 +62,7 @@ try:
     run(psql + ["-f", str(project / "supabase" / "tests" / "password_reset_otp.sql")], show_checks=True)
     run(psql + ["-f", str(project / "supabase" / "tests" / "business_workflows.sql")], show_checks=True)
     run(psql + ["-f", str(project / "supabase" / "tests" / "scale_counter_security.sql")], show_checks=True)
+    run(psql + ["-f", str(project / "supabase" / "tests" / "demo_cleanup.sql")], show_checks=True)
     run(psql + ["-f", str(project / "supabase" / "tests" / "live_manual_billing_smoke.sql")])
     print("PASS rollback-only live billing smoke script")
     print(f"PASS base schema, {len(migrations)} migrations, and database regression checks")

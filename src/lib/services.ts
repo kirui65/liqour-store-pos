@@ -1207,6 +1207,7 @@ export const usersService = {
         businessId: membership?.business_id,
         businessName: membership ? businessNameById.get(membership.business_id) : undefined,
         isPlatformOwner,
+        isDemo: user.is_demo === true,
         permissions: user.permissions || [],
         active: isPlatformOwner ? (user.active ?? true) : Boolean(user.active && membership?.active),
         lastLogin: user.last_login ? new Date(user.last_login) : undefined,
@@ -1258,6 +1259,7 @@ export const usersService = {
       businessId: user.businessId,
       businessName: user.businessName,
       isPlatformOwner: user.isPlatformOwner,
+      isDemo: user.isDemo,
       avatar: data.user.avatar || undefined,
     };
   },

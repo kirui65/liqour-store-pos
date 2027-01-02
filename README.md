@@ -2,6 +2,23 @@
 
 A general point of sale built with React, TypeScript, and Supabase for retail shops, butcheries, liquor stores, bars, cosmetics shops, and veterinary shops. Each business type gets relevant categories, product defaults, and sales labels within the existing responsive theme. All prices, receipts, reports, and documents display Kenyan shillings (KSh).
 
+### Landing page, idle lock, and demo cleanup
+
+Signed-out visitors now see a responsive charcoal-and-champagne landing page. **Sign in** opens `/#login`; the onboarding buttons use the existing business WhatsApp contact. The dashboard artwork is explicitly illustrative, not live sales data. Existing password setup and password reset flows remain available.
+
+Authenticated sessions lock after **five minutes of inactivity**, not two. Pointer movement, clicks, scrolling, touch, and keyboard input count as activity. Returning after sleep checks elapsed time. Locking retains the existing session-lock and reauthentication flow rather than discarding the working session.
+
+Apply `supabase/migrations/20270102000000_demo_cleanup.sql` after all earlier migrations, **before publishing this frontend**. All existing businesses and accounts default to **Live**, and applying the migration does not delete any business data. Only active platform owners can manage demo status, from the business cards and staff table in the Businesses dashboard:
+
+1. Choose **Mark as demo** and confirm that this is test data. Demo status does not waive billing, activate a suspended business, or change permissions.
+2. **Delete demo** becomes available. Type the exact business or account name to confirm permanent deletion. **Mark as live** restores deletion protection.
+3. Business deletion atomically removes that business's operational data and all attached staff Auth accounts, even if those staff accounts were not individually marked as demos. Pending Lipwa payments block cleanup. Shared platform payment credentials and other businesses remain intact.
+4. Individual demo accounts can be deleted only when they have no operational or audit history. Otherwise deactivate the account, or delete its entire demo business. Platform owners, the root owner, and the current account are protected. Failed deletion rolls back the entire operation.
+
+Demo status changes and completed deletions leave a platform-owner-readable `demo_management_audit` trail. The database enforces these restrictions independently of the UI. No production migration or deletion is run automatically by the frontend.
+
+Verification: `npm test -- --maxWorkers=2`, `npm run build`, `npx tsc --noEmit -p tsconfig.app.json`, `npm run lint`, and `python3 scripts/verify-database.py`. Database checks create a disposable local cluster, including demo permissions, typed confirmation, Auth cleanup, history protection, pending payments, suspended businesses, and tenant isolation; they never connect to production.
+
 ### Business types and fresh setup
 
 The platform owner selects the business type during onboarding. Retail uses ordinary product sales; butcheries default to prices per kg with fractional stock; bars use table bills; liquor stores expose bottle details and age checks; cosmetics and veterinary shops emphasize brands, batches, and expiry dates. Age verification remains available for individually restricted products in every business type.

@@ -80,6 +80,13 @@ describe('staff account edits', () => {
     }) });
   });
 
+  it('preserves a demo label while editing an account', async () => {
+    await submit({ ...manager, isDemo: true });
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: 'SET_USERS', payload: [expect.objectContaining({
+      id: manager.id, isDemo: true,
+    })] });
+  });
+
   it('keeps the form open and reports server errors without updating local staff', async () => {
     const error = Object.assign(new Error('Edge Function error'), {
       context: new Response(JSON.stringify({ error: 'This account does not belong to your business.' })),

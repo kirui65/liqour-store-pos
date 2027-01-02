@@ -214,7 +214,7 @@ export function UserManager() {
                         )}
                       </div>
                       <div>
-                        <div className="text-sm font-semibold text-gray-900">{user.name}</div>
+                        <div className="text-sm font-semibold text-gray-900">{user.name}{user.isDemo && <span className="ml-2 rounded-full bg-violet-100 px-2 py-0.5 text-xs font-semibold text-violet-800">Demo</span>}</div>
                         <div className="text-xs text-gray-500">@{user.username}</div>
                         <div className="text-xs text-gray-500">{user.phone || user.email || 'No contact set'}</div>
                       </div>

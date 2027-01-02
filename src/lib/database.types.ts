@@ -23,6 +23,7 @@ export interface Database {
       }
       businesses: {
         Row: {
+          is_demo: boolean
           business_type: string
           billing_exempt: boolean
           created_at: string
@@ -36,6 +37,7 @@ export interface Database {
           updated_at: string
         }
         Insert: {
+          is_demo?: boolean
           business_type?: string
           billing_exempt?: boolean
           created_at?: string
@@ -49,6 +51,7 @@ export interface Database {
           updated_at?: string
         }
         Update: {
+          is_demo?: boolean
           business_type?: string
           billing_exempt?: boolean
           created_at?: string
@@ -1018,6 +1021,7 @@ export interface Database {
       }
       users: {
         Row: {
+          is_demo: boolean
           active: boolean | null
           avatar: string | null
           created_at: string | null
@@ -1033,6 +1037,7 @@ export interface Database {
           username: string
         }
         Insert: {
+          is_demo?: boolean
           active?: boolean | null
           avatar?: string | null
           created_at?: string | null
@@ -1048,6 +1053,7 @@ export interface Database {
           username: string
         }
         Update: {
+          is_demo?: boolean
           active?: boolean | null
           avatar?: string | null
           created_at?: string | null
@@ -1077,6 +1083,7 @@ export interface Database {
       [_ in never]: never
     }
     Functions: {
+      manage_demo_entity: { Args: { p_kind: string; p_id: string; p_action: string; p_confirmation?: string }; Returns: undefined }
       save_scale_counter: { Args: { p_details: Json; p_id?: string; p_version?: number }; Returns: Json }
       check_scale_installation: { Args: { p_id: string; p_version: number; p_check: Json }; Returns: Json }
       lease_scale_counter: { Args: { p_id: string; p_version: number; p_token: string; p_release?: boolean }; Returns: boolean }
