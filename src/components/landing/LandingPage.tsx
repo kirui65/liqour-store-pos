@@ -1,6 +1,9 @@
 import { useState } from 'react';
+import type { ReactNode } from 'react';
 import { ArrowRight, ArrowUpRight, BarChart3, Bell, Check, ChevronDown, CheckCircle2, CreditCard, LayoutDashboard, Menu, MoreHorizontal, Package, PawPrint, Receipt, Scissors, Search, ShieldCheck, ShoppingBag, Sparkles, Store, Users, UtensilsCrossed, Wine, X } from 'lucide-react';
 import './landing.css';
+import { scrollToLandingSection } from '../../lib/navigation';
+import type { LandingSection } from '../../lib/navigation';
 
 const onboardingUrl = 'https://wa.me/254725510204?text=' + encodeURIComponent('Hello, I am interested in onboarding my business to Jay POS Ltd. Please share the next steps.');
 const businesses = [
@@ -18,7 +21,14 @@ const capabilities = [
 ];
 
 function Brand() {
-  return <a href="#home" className="landing-brand" aria-label="Jay POS Ltd home"><span className="landing-brand-icon"><Store size={24} strokeWidth={1.8} /></span><span>jay<span className="landing-brand-pos">pos</span><span className="landing-brand-ltd"> ltd</span></span></a>;
+  return <a href="/" className="landing-brand" aria-label="Jay POS Ltd home"><span className="landing-brand-icon"><Store size={24} strokeWidth={1.8} /></span><span>jay<span className="landing-brand-pos">pos</span><span className="landing-brand-ltd"> ltd</span></span></a>;
+}
+
+function SectionButton({ section, children, className, onNavigate }: { section: LandingSection; children: ReactNode; className?: string; onNavigate?: () => void }) {
+  return <button type="button" className={className} onClick={() => {
+    onNavigate?.();
+    window.requestAnimationFrame(() => scrollToLandingSection(section));
+  }}>{children}</button>;
 }
 
 export function LandingPage() {
@@ -28,14 +38,14 @@ export function LandingPage() {
 
   return (
     <div id="home" className="landing-page">
-      <a href="#landing-content" className="landing-skip">Skip to content</a>
+      <SectionButton section="landing-content" className="landing-skip">Skip to content</SectionButton>
       <header className="landing-nav">
         <div className="landing-container landing-nav-inner">
           <Brand />
-          <nav aria-label="Main navigation" className="landing-nav-links"><a href="#features">The platform <ChevronDown size={13} /></a><a href="#businesses">Built for your business</a><a href="#team">Why Jay POS?</a></nav>
-          <div className="landing-nav-actions"><a href="#login" className="landing-signin">Sign in <ArrowUpRight size={15} /></a><a href={onboardingUrl} target="_blank" rel="noreferrer" className="landing-button landing-button-outline landing-contact">Contact sales</a><a href="#get-started" className="landing-button landing-button-primary landing-nav-start">Get started <ArrowRight size={16} /></a><button type="button" className="landing-menu-toggle" aria-label={menuOpen ? 'Close navigation' : 'Open navigation'} aria-expanded={menuOpen} aria-controls="landing-mobile-nav" onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X size={22} /> : <Menu size={22} />}</button></div>
+          <nav aria-label="Main navigation" className="landing-nav-links"><SectionButton section="features">The platform <ChevronDown size={13} /></SectionButton><SectionButton section="businesses">Built for your business</SectionButton><SectionButton section="team">Why Jay POS?</SectionButton></nav>
+          <div className="landing-nav-actions"><a href="/login" className="landing-signin">Sign in <ArrowUpRight size={15} /></a><a href={onboardingUrl} target="_blank" rel="noreferrer" className="landing-button landing-button-outline landing-contact">Contact sales</a><SectionButton section="get-started" className="landing-button landing-button-primary landing-nav-start">Get started <ArrowRight size={16} /></SectionButton><button type="button" className="landing-menu-toggle" aria-label={menuOpen ? 'Close navigation' : 'Open navigation'} aria-expanded={menuOpen} aria-controls="landing-mobile-nav" onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X size={22} /> : <Menu size={22} />}</button></div>
         </div>
-        {menuOpen && <nav id="landing-mobile-nav" className="landing-mobile-nav" aria-label="Mobile navigation"><a href="#features" onClick={() => setMenuOpen(false)}>The platform</a><a href="#businesses" onClick={() => setMenuOpen(false)}>Built for your business</a><a href="#team" onClick={() => setMenuOpen(false)}>Why Jay POS?</a><a href={onboardingUrl} target="_blank" rel="noreferrer" onClick={() => setMenuOpen(false)}>Contact sales <ArrowUpRight size={16} /></a></nav>}
+        {menuOpen && <nav id="landing-mobile-nav" className="landing-mobile-nav" aria-label="Mobile navigation"><SectionButton section="features" onNavigate={() => setMenuOpen(false)}>The platform</SectionButton><SectionButton section="businesses" onNavigate={() => setMenuOpen(false)}>Built for your business</SectionButton><SectionButton section="team" onNavigate={() => setMenuOpen(false)}>Why Jay POS?</SectionButton><a href={onboardingUrl} target="_blank" rel="noreferrer" onClick={() => setMenuOpen(false)}>Contact sales <ArrowUpRight size={16} /></a></nav>}
       </header>
 
       <main id="landing-content">
@@ -88,7 +98,7 @@ export function LandingPage() {
 
         <section id="team" className="landing-team-section" aria-labelledby="team-title"><div className="landing-team-copy"><p className="landing-eyebrow"><Users size={16} /> GOOD BUSINESS IS A TEAM EFFORT</p><h2 id="team-title">Different roles.<br />All on the same page.</h2><p>Bring your people into one shared workspace. Give admins, managers, and cashiers the access they need, with individual accounts and accountable shifts.</p><ul><li><Check size={16} /> Clear roles and permissions</li><li><Check size={16} /> Cashier shifts you can keep track of</li><li><Check size={16} /> Sales and stock, working together</li></ul><a href={onboardingUrl} target="_blank" rel="noreferrer" className="landing-button landing-button-outline">Find your flow <ArrowRight size={17} /></a></div><div className="landing-team-visual"><div className="landing-team-board"><div className="landing-team-board-heading"><span><Users size={20} /> The everyday dream team</span><span className="landing-avatar-stack"><span>JK</span><span>AM</span><span>SN</span></span></div><p>One workspace. Everyone in the loop.</p><div className="landing-team-row landing-team-row-header"><span>Team member</span><span>Role</span><span>Workspace</span></div>{[{ initials: 'JK', name: 'Jane Kamau', role: 'Admin' }, { initials: 'AM', name: 'Alex Mwangi', role: 'Manager' }, { initials: 'SN', name: 'Sam Njeri', role: 'Cashier' }].map(({ initials, name, role }) => <div key={initials} className="landing-team-row"><span><span className="landing-mini-avatar">{initials}</span>{name}</span><span className={'landing-role landing-role-' + role.toLowerCase()}>{role}</span><span><CheckCircle2 size={13} /> Connected</span></div>)}<div className="landing-team-board-footer"><ShieldCheck size={15} /> The right access. For the right people.<span>EXAMPLE</span></div></div><div className="landing-team-note"><Sparkles size={23} /><span>More together.<br /><strong>More possible.</strong></span></div></div></section>
 
-        <section id="get-started" className="landing-cta landing-container" aria-labelledby="cta-title"><p className="landing-eyebrow">HERE’S TO YOUR NEXT CHAPTER</p><h2 id="cta-title">Good things are in store.</h2><p>Tell us about your business. We’ll help you get set up.</p><a href={onboardingUrl} target="_blank" rel="noreferrer" className="landing-button landing-button-primary">Let’s make it happen <ArrowRight size={18} /></a><span className="landing-cta-signin">Already part of the team? <a href="#login">Sign in <ArrowUpRight size={13} /></a></span></section>
+        <section id="get-started" className="landing-cta landing-container" aria-labelledby="cta-title"><p className="landing-eyebrow">HERE’S TO YOUR NEXT CHAPTER</p><h2 id="cta-title">Good things are in store.</h2><p>Tell us about your business. We’ll help you get set up.</p><a href={onboardingUrl} target="_blank" rel="noreferrer" className="landing-button landing-button-primary">Let’s make it happen <ArrowRight size={18} /></a><span className="landing-cta-signin">Already part of the team? <a href="/login">Sign in <ArrowUpRight size={13} /></a></span></section>
       </main>
       <footer className="landing-footer landing-container"><Brand /><p>A brighter everyday for your business.</p><span>© {new Date().getFullYear()} Jay POS Ltd</span><a href={onboardingUrl} target="_blank" rel="noreferrer">Let’s talk <ArrowUpRight size={14} /></a></footer>
     </div>

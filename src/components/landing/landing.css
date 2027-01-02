@@ -19,8 +19,8 @@
 .landing-brand-pos { font-weight: 400; }
 .landing-brand-ltd { font-weight: 400; font-size: 12px; letter-spacing: -.02em; }
 .landing-nav-links { display: flex; align-items: center; gap: 24px; color: var(--landing-slate); font-size: 12px; }
-.landing-nav-links a { display: flex; align-items: center; gap: 5px; padding-block: 12px; }
-.landing-nav-links a:hover, .landing-signin:hover, .landing-footer > a:last-child:hover { color: var(--landing-violet); }
+.landing-nav-links button { display: flex; align-items: center; gap: 5px; padding-block: 12px; border: 0; background: transparent; text-align: left; }
+.landing-nav-links button:hover, .landing-signin:hover, .landing-footer > a:last-child:hover { color: var(--landing-violet); }
 .landing-nav-actions { margin-left: auto; display: flex; align-items: center; gap: 12px; }
 .landing-signin { display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-size: 12px; min-height: 44px; padding-inline: 6px; white-space: nowrap; }
 .landing-page .landing-button { display: inline-flex; justify-content: center; align-items: center; gap: 18px; min-height: 48px; padding: 13px 24px; border: 1px solid transparent; border-radius: 160px; font-size: 14px; font-weight: 500; white-space: nowrap; transition: background .18s, transform .18s; }
@@ -31,7 +31,7 @@
 .landing-nav-actions .landing-button { padding: 11px 18px; min-height: 44px; font-size: 12px; gap: 12px; }
 .landing-menu-toggle { display: none; align-items: center; justify-content: center; border: 1px solid var(--landing-mist); background: #fff; border-radius: 160px; width: 44px; height: 44px; }
 .landing-mobile-nav { display: flex; flex-direction: column; padding: 8px 24px 20px; border-top: 1px solid #eeeef4; font-size: 14px; }
-.landing-mobile-nav a { padding: 12px 8px; display: flex; align-items: center; gap: 8px; }
+.landing-mobile-nav :is(a, button) { padding: 12px 8px; display: flex; align-items: center; gap: 8px; border: 0; background: transparent; text-align: left; }
 .landing-hero { padding-top: 54px; text-align: center; }
 .landing-eyebrow { display: flex; align-items: center; gap: 9px; font-weight: 500; font-size: 11px; letter-spacing: .12em; color: var(--landing-slate); }
 .landing-hero-eyebrow { justify-content: center; letter-spacing: 0; font-size: 12px; font-weight: 400; gap: 12px; }

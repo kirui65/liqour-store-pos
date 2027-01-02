@@ -8,6 +8,7 @@ import { Header } from './components/layout/Header';
 import { supabase } from './lib/supabase';
 import { watchIdleSession } from './lib/idleSession';
 import { LandingPage } from './components/landing/LandingPage';
+import { resolveEntryLocation, scrollToLandingSection } from './lib/navigation';
 const POSTerminal = lazy(() => import('./components/pos/POSTerminal').then(module => ({ default: module.POSTerminal })));
 const TransactionsManager = lazy(() => import('./components/transactions/TransactionsManager').then(module => ({ default: module.TransactionsManager })));
 const InventoryManager = lazy(() => import('./components/inventory/InventoryManager').then(module => ({ default: module.InventoryManager })));
@@ -45,7 +46,7 @@ function AppContent() {
   const { user, profile, loading } = useAuth();
   const { state, refreshData } = useApp();
   const [currentView, setCurrentView] = useState('pos');
-  const [showLogin, setShowLogin] = useState(() => window.location.hash === '#login');
+  const [showLogin, setShowLogin] = useState(() => resolveEntryLocation(window.location).showLogin);
   const [passwordSetupRequired, setPasswordSetupRequired] = useState(() => new URLSearchParams(window.location.search).get('password_setup') === '1');
   const userId = user?.id;
   const [lockedUserId, setLockedUserId] = useState<string | null>(() => sessionStorage.getItem(SESSION_LOCK_STORAGE_KEY));
@@ -68,10 +69,30 @@ function AppContent() {
   useEffect(() => { void refreshData(); }, [activeView, refreshData]);
 
   useEffect(() => {
-    const syncEntryPage = () => setShowLogin(window.location.hash === '#login');
+    if (loading) return;
+    let scrollFrame = 0;
+    const syncEntryPage = () => {
+      const entry = resolveEntryLocation(window.location);
+      const cleanUrl = new URL(window.location.href);
+      cleanUrl.pathname = entry.pathname;
+      cleanUrl.hash = '';
+      if (cleanUrl.href !== window.location.href) window.history.replaceState(window.history.state, '', cleanUrl);
+      setShowLogin(entry.showLogin);
+      if (entry.section) {
+        window.cancelAnimationFrame(scrollFrame);
+        const section = entry.section;
+        scrollFrame = window.requestAnimationFrame(() => scrollToLandingSection(section));
+      }
+    };
+    syncEntryPage();
+    window.addEventListener('popstate', syncEntryPage);
     window.addEventListener('hashchange', syncEntryPage);
-    return () => window.removeEventListener('hashchange', syncEntryPage);
-  }, []);
+    return () => {
+      window.cancelAnimationFrame(scrollFrame);
+      window.removeEventListener('popstate', syncEntryPage);
+      window.removeEventListener('hashchange', syncEntryPage);
+    };
+  }, [loading]);
 
   useEffect(() => {
     if (loading) return;
@@ -102,7 +123,7 @@ function AppContent() {
 
   // Show login page if no user is authenticated
   if (!user) {
-    return showLogin ? <LoginPage onBack={() => { window.location.hash = 'home'; }} /> : <LandingPage />;
+    return showLogin ? <LoginPage onBack={() => { window.location.assign('/'); }} /> : <LandingPage />;
   }
 
   if (sessionLocked && profile?.isPlatformOwner) {

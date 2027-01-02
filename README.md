@@ -4,7 +4,7 @@ A general point of sale built with React, TypeScript, and Supabase for retail sh
 
 ### Landing page, idle lock, and demo cleanup
 
-Signed-out visitors now see a responsive white landing page with violet pill actions, self-hosted Poppins typography, pastel feature cards, and an interactive preview for six business types. All preview sales and team data are illustrative. **Sign in** opens `/#login`; the onboarding buttons use the existing business WhatsApp contact. The dashboard artwork is explicitly illustrative, not live sales data. Existing password setup and password reset flows remain available.
+Signed-out visitors now see a responsive white landing page with violet pill actions, self-hosted Poppins typography, pastel feature cards, and an interactive preview for six business types. All preview sales and team data are illustrative. **Sign in** opens `/login`; the onboarding buttons use the existing business WhatsApp contact. The dashboard artwork is explicitly illustrative, not live sales data. Existing password setup and password reset flows remain available. Public navigation uses clean paths; old fragment bookmarks are normalized and section controls scroll without changing the URL. Run `python3 scripts/verify-navigation.py --url http://127.0.0.1:4173` against a running site to check routes, refreshes, browser history, and keyboard access.
 
 Authenticated sessions lock after **five minutes of inactivity**, not two. Pointer movement, clicks, scrolling, touch, and keyboard input count as activity. Returning after sleep checks elapsed time. Locking retains the existing session-lock and reauthentication flow rather than discarding the working session.
 
